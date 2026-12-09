@@ -1,7 +1,8 @@
+import { gamePrice, type GamePrice } from '../../lib/game-price.js';
+import { apiFetch } from '../../lib/api.js';
 import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
 import type { ChatInputCommandInteraction, VoiceChannel, GuildMember } from 'discord.js';
 import type { Command } from '../../types.js';
-import { env } from '../../config.js';
 import { logger } from '../../utils/logger.js';
 
 interface UserMapping {
@@ -9,44 +10,6 @@ interface UserMapping {
   discordId: string;
   username: string;
   nickname?: string;
-}
-
-async function mapDiscordToSteam(discordId: string, userMappings: UserMapping[]): Promise<string | null> {
-  const mapping = userMappings.find((u) => u.discordId === discordId);
-  return mapping?.steamId ?? null;
-}
-
-async function parseUserList(
-  usersString: string,
-  userMappings: UserMapping[],
-): Promise<{ steamIds: string[]; userDisplayNames: Map<string, string>; notFound: string[] }> {
-  const userEntries = usersString.split(',').map((e) => e.trim()).filter((e) => e.length > 0);
-  const steamIds: string[] = [];
-  const userDisplayNames = new Map<string, string>();
-  const notFound: string[] = [];
-
-  for (const userEntry of userEntries) {
-    let mapping: UserMapping | undefined;
-
-    if (/^\d{17}$/.test(userEntry)) {
-      mapping = userMappings.find((u) => u.steamId === userEntry);
-    } else {
-      mapping = userMappings.find(
-        (u) =>
-          u.username.toLowerCase() === userEntry.toLowerCase() ||
-          (u.nickname?.toLowerCase() === userEntry.toLowerCase()),
-      );
-    }
-
-    if (mapping) {
-      steamIds.push(mapping.steamId);
-      userDisplayNames.set(mapping.steamId, mapping.nickname ?? mapping.username);
-    } else {
-      notFound.push(userEntry);
-    }
-  }
-
-  return { steamIds, userDisplayNames, notFound };
 }
 
 function applyBlacklist(
@@ -121,136 +84,67 @@ const command: Command = {
     const usersString = interaction.options.getString('users');
 
     try {
-      const userMappingsResponse = await fetch(`${env.API_URL_INTERNAL}/api/Games/get-all-usernames`);
-      if (!userMappingsResponse.ok) {
-        throw new Error('Failed to fetch user mappings');
-      }
-      const userMappings = await userMappingsResponse.json() as UserMapping[];
-
-      let steamIds: string[] = [];
-      const userDisplayNames = new Map<string, string>();
-      let searchContext = '';
+      const displayNames = new Map<string, string>();
+      let participants: string[];
+      let searchContext = 'Manual Selection';
       let blacklistedUsers: string[] = [];
-
       if (usersString) {
-        const result = await parseUserList(usersString, userMappings);
-        steamIds = result.steamIds;
-        for (const [k, v] of result.userDisplayNames) {
-          userDisplayNames.set(k, v);
-        }
-        searchContext = 'Manual Selection';
-
-        if (result.notFound.length > 0) {
-          await interaction.followUp({
-            content: `**Warning:** Could not find Steam accounts for: ${result.notFound.join(', ')}. Make sure they've used \`/link-steam\` to register.`,
-            flags: 64,
-          });
-        }
+        participants = usersString.split(',').map(value => value.trim()).filter(Boolean);
       } else {
-        let voiceChannel = specifiedChannel as VoiceChannel | null;
-
-        if (!voiceChannel) {
-          const member = interaction.member;
-          if (member && 'voice' in member && member.voice.channel) {
-            voiceChannel = member.voice.channel as VoiceChannel;
-          } else {
-            await interaction.editReply(
-              'You are not in a voice channel and no channel was specified. You can also use the `users` parameter to manually specify users.',
-            );
-            return;
-          }
-        }
-
-        if (voiceChannel.type !== 2) {
-          await interaction.editReply('The specified channel is not a voice channel.');
+        const member = interaction.member;
+        const voice = specifiedChannel ?? (member && 'voice' in member ? member.voice.channel : null);
+        if (voice?.type !== 2) {
+          await interaction.editReply('Select a voice channel, join one, or supply a list of users.');
           return;
         }
-
-        let members = new Map<string, GuildMember>();
-        for (const [id, m] of voiceChannel.members) {
-          if (!m.user.bot) {
-            members.set(id, m);
-          }
-        }
-
+        let members = new Map<string, GuildMember>(
+          [...(voice as VoiceChannel).members].filter(([, entry]) => !entry.user.bot),
+        );
         if (blacklistString) {
-          const result = applyBlacklist(members, blacklistString);
-          members = result.filteredMembers;
-          blacklistedUsers = result.blacklistedUsers;
+          const excluded = applyBlacklist(members, blacklistString);
+          members = excluded.filteredMembers;
+          blacklistedUsers = excluded.blacklistedUsers;
         }
-
-        if (members.size === 0) {
-          const blacklistNote = blacklistString ? ' (after applying blacklist)' : '';
-          await interaction.editReply(`No users found in ${voiceChannel.name}${blacklistNote}.`);
-          return;
-        }
-
-        if (members.size === 1) {
-          const blacklistNote = blacklistString ? ' (after applying blacklist)' : '';
-          await interaction.editReply(`Only one user found in ${voiceChannel.name}${blacklistNote}. Need at least 2 users to find shared games.`);
-          return;
-        }
-
-        for (const [, member] of members) {
-          const sid = await mapDiscordToSteam(member.user.id, userMappings);
-          if (sid) {
-            steamIds.push(sid);
-            userDisplayNames.set(sid, member.displayName);
-          }
-        }
-
-        searchContext = voiceChannel.name;
+        for (const [id, entry] of members) displayNames.set(id, entry.displayName);
+        participants = [...members.keys()];
+        searchContext = voice.name ?? 'Voice Channel';
       }
-
-      if (steamIds.length === 0) {
-        await interaction.editReply('No Steam accounts found for the specified users.');
+      if (participants.length < 2) {
+        await interaction.editReply('Select at least two people to find shared games.');
         return;
       }
-
-      if (steamIds.length === 1) {
-        await interaction.editReply('Only one Steam account found for the specified users. Need at least 2 to find shared games.');
-        return;
-      }
-
-      const gamesResponse = await fetch(`${env.API_URL_INTERNAL}/api/Games`);
-      if (!gamesResponse.ok) {
-        throw new Error('Failed to fetch games from database');
-      }
-      const allGames = await gamesResponse.json() as Record<string, unknown>[];
-
-      const sharedGames = allGames.filter((game) => {
-        const gameOwners: string[] = ((game.ownedBy as { steamId?: string[] })?.steamId) ?? [];
-        return steamIds.every((sid) => gameOwners.includes(sid));
+      const response = await apiFetch('/api/game-lookup/shared', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ participants, discordIds: !usersString, limit }),
       });
-
-      if (sharedGames.length === 0) {
-        const userList = [...userDisplayNames.values()].join(', ');
-        await interaction.editReply(`No shared games found for: ${userList}`);
+      if (!response.ok) throw new Error(`Shared game lookup returned ${response.status}`);
+      const { games, users, unresolved, total } = await response.json() as {
+        games: (GamePrice & { name: string; metacritic?: { score?: number } | null })[];
+        users: UserMapping[];
+        unresolved: string[];
+        total: number;
+      };
+      const unlinked = unresolved.map(id => displayNames.get(id) ?? id).join(', ');
+      if (users.length < 2) {
+        await interaction.editReply(`At least two distinct linked Steam accounts are required.${unlinked ? ` Unlinked or ambiguous: ${unlinked.slice(0, 1400)}` : ''}`);
+        return;
+      }
+      if (unlinked) await interaction.followUp({ content: `Excluded unlinked or ambiguous users: ${unlinked.slice(0, 1500)}.`, flags: 64 });
+      const userList = users.map(user => displayNames.get(user.discordId) ?? user.nickname ?? user.username).join(', ');
+      if (games.length === 0) {
+        await interaction.editReply(`No shared games found for: ${userList.slice(0, 1800)}`);
         return;
       }
 
-      sharedGames.sort((a, b) => {
-        const scoreA = (a.metacritic as { score?: number })?.score ?? 0;
-        const scoreB = (b.metacritic as { score?: number })?.score ?? 0;
-        if (scoreA !== scoreB) return scoreB - scoreA;
-        return (a.name as string).localeCompare(b.name as string);
-      });
-
-      const displayGames = sharedGames.slice(0, limit);
-      const userList = [...userDisplayNames.values()].join(', ');
-
-      const gamesList = displayGames
+      const gamesList = games
         .map((game, i) => {
-          const price = (game.priceOverview as { finalFormatted?: string })?.finalFormatted ??
-            ((game.isFree as boolean) ? 'Free' : 'N/A');
-          const metacritic = (game.metacritic as { score?: number })?.score
-            ? ` (${(game.metacritic as { score: number }).score}/100)`
-            : '';
-          return `${i + 1}. **${game.name}**${metacritic} - ${price}`;
+          const metacritic = game.metacritic?.score ? ` (${game.metacritic.score}/100)` : '';
+          return `${i + 1}. **${game.name.slice(0, 100)}**${metacritic} - ${gamePrice(game)}`;
         })
         .join('\n');
 
-      let description = `🎮 Found ${sharedGames.length} games owned by all users!\n\n**👥 Users:** ${userList}`;
+      let description = `🎮 Found ${total} games owned by all users!\n\n**👥 Users:** ${userList}`;
 
       if (blacklistedUsers.length > 0) {
         description += `\n\n**🚫 Blacklisted:** ${blacklistedUsers.join(', ')}`;
@@ -260,12 +154,12 @@ const command: Command = {
 
       const embed = new EmbedBuilder()
         .setTitle(`🎮 Shared Games: ${searchContext}`)
-        .setDescription(description)
+        .setDescription(description.slice(0, 4096))
         .setColor(0x00ff00)
-        .setFooter({ text: `Showing ${displayGames.length} of ${sharedGames.length} games • Powered by NerdHub` })
+        .setFooter({ text: `Showing ${games.length} of ${total} games • Powered by NerdHub` })
         .setTimestamp();
 
-      if (sharedGames.length > limit) {
+      if (total > limit) {
         embed.addFields({
           name: '📝 Note',
           value: `Only showing first ${limit} games. Use the \`limit\` parameter to see more (max 25).`,

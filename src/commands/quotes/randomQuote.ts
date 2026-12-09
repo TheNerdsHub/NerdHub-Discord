@@ -1,7 +1,7 @@
+import { apiFetch } from '../../lib/api.js';
 import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
 import type { ChatInputCommandInteraction } from 'discord.js';
 import type { Command } from '../../types.js';
-import { env } from '../../config.js';
 import { logger } from '../../utils/logger.js';
 
 const command: Command = {
@@ -13,7 +13,7 @@ const command: Command = {
     await interaction.deferReply();
 
     try {
-      const response = await fetch(`${env.API_URL_INTERNAL}/api/Quotes/random`);
+      const response = await apiFetch(`/api/Quotes/random`);
 
       if (response.status === 404) {
         await interaction.editReply('No quotes found in the database.');
@@ -33,10 +33,10 @@ const command: Command = {
 
       const embed = new EmbedBuilder()
         .setTitle('🎲 Random Quote')
-        .setDescription(`"${quote.quoteText}"`)
+        .setDescription(`"${quote.quoteText.slice(0, 4094)}"`)
         .addFields(
-          { name: '🗣️ Quoted Person(s)', value: quote.quotedPersons.join(', '), inline: true },
-          { name: '📝 Submitted by', value: quote.submitter, inline: true },
+          { name: '🗣️ Quoted Person(s)', value: quote.quotedPersons.join(', ').slice(0, 512) || 'Unknown', inline: true },
+          { name: '📝 Submitted by', value: quote.submitter.slice(0, 512) || 'Unknown', inline: true },
           { name: '📅 Date', value: new Date(quote.timestamp).toLocaleDateString(), inline: true },
         )
         .setColor(0x0099ff)

@@ -1,3 +1,4 @@
+import { apiFetch } from '../../lib/api.js';
 import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
 import type { ChatInputCommandInteraction } from 'discord.js';
 import type { Command } from '../../types.js';
@@ -14,7 +15,7 @@ const command: Command = {
     const startTime = Date.now();
 
     try {
-      const response = await fetch(`${env.API_URL_INTERNAL}/api/Version/health`, {
+      const response = await apiFetch(`/api/Version/ready`, {
         method: 'GET',
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(5000),
@@ -22,6 +23,11 @@ const command: Command = {
 
       const endTime = Date.now();
       const responseTime = endTime - startTime;
+
+      if (response.status === 503) {
+        await interaction.editReply('The NerdHub API is reachable, but MongoDB is unavailable.');
+        return;
+      }
 
       if (response.ok) {
         const healthData = await response.json() as {
@@ -43,6 +49,7 @@ const command: Command = {
             { name: '🔧 Service', value: healthData.service, inline: true },
             { name: '📋 Version', value: healthData.version ?? 'Unknown', inline: true },
             { name: '💚 Status', value: healthData.status },
+            { name: 'Discord Build', value: process.env.VERSION ?? 'Unknown', inline: true },
           )
           .setFooter({ text: 'NerdHub Discord Bot' })
           .setTimestamp();
@@ -60,10 +67,10 @@ const command: Command = {
 
       const message = error instanceof Error ? error.message : String(error);
 
-      if (message.includes('fetch')) {
-        errorMessage = 'Network connection failed';
-      } else if (message.includes('timeout')) {
+      if (error instanceof Error && error.name === 'TimeoutError') {
         errorMessage = 'Connection timeout (>5s)';
+      } else if (message.includes('fetch')) {
+        errorMessage = 'Network connection failed';
       } else if (message.includes('HTTP')) {
         errorMessage = message;
         statusCode = message.split(' ')[1] ?? 'Unknown';
