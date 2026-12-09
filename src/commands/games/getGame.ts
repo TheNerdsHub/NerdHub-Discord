@@ -92,7 +92,7 @@ const command: Command = {
           { name: '🏗️ Developer', value: developerInfo.length > 50 ? `${developerInfo.slice(0, 47)}...` : developerInfo, inline: true },
           { name: '📢 Publisher', value: publisherInfo.length > 50 ? `${publisherInfo.slice(0, 47)}...` : publisherInfo, inline: true },
           { name: '📂 Categories', value: categories.length > 50 ? `${categories.slice(0, 47)}...` : categories, inline: true },
-          { name: '👥 Owned By', value: ownedByDetails.slice(0, 1024).length > 1024 ? `${ownedByDetails.slice(0, 1021)}...` : ownedByDetails },
+          { name: '👥 Owned By', value: ownedByDetails.length > 1024 ? `${ownedByDetails.slice(0, 1021)}...` : ownedByDetails },
         )
         .setColor(0x0099ff)
         .setFooter({ text: 'Powered by NerdHub' })

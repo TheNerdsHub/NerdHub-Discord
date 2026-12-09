@@ -57,7 +57,7 @@ const command: Command = {
       });
 
       if (response.status === 409) {
-        await interaction.editReply('That Steam account is already linked. Ask a NerdHub administrator to transfer it.');
+        await interaction.editReply('The Steam or Discord account is already linked. Ask a NerdHub administrator to change the link.');
         return;
       }
 

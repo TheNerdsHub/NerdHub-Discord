@@ -68,6 +68,16 @@ test('getgame gives the App ID priority and returns a bounded embed with regiona
   assert.match(embed.fields.at(-1).value, /Alice, Unknown User/);
 });
 
+test('getgame truncates an owner list at the Discord embed field limit', async () => {
+  const ids = Array.from({ length: 70 }, (_, index) => `player-${index}`);
+  const ownerLabels = Object.fromEntries(ids.map((id, index) => [id, `Library owner ${index}`]));
+  mockApi(() => Response.json({ game: { ...lookup, ownedBy: { steamId: ids } }, ownerLabels }));
+  const { embed } = await run(get('getgame'), { appid: 42 });
+  const owners = embed.fields.find(field => field.name.includes('Owned By'));
+  assert.equal(owners.value.length, 1024);
+  assert.ok(owners.value.endsWith('...'));
+});
+
 test('randomgame forwards filters and can display long Steam metadata', async () => {
   mockApi(request => {
     const url = new URL(request.url);
