@@ -1,9 +1,7 @@
-import { Events } from 'discord.js';
+import { Events, MessageFlags } from 'discord.js';
 import type { Interaction } from 'discord.js';
 import { checkCooldown } from '../lib/cooldowns.js';
 import { logger } from '../utils/logger.js';
-
-const EPHEMERAL = 64;
 
 export default {
   name: Events.InteractionCreate,
@@ -23,7 +21,7 @@ export default {
     if (remaining !== null) {
       await interaction.reply({
         content: `Please wait ${remaining} second(s) before using this command again.`,
-        flags: EPHEMERAL,
+        flags: MessageFlags.Ephemeral,
       });
       return;
     }
@@ -33,7 +31,7 @@ export default {
     await command.execute(interaction);
   } catch (error) {
     logger.error({ error, command: interaction.commandName, user: interaction.user.id }, 'Command execution error');
-    const reply = { content: 'There was an error while executing this command!', flags: EPHEMERAL };
+    const reply = { content: 'There was an error while executing this command!', flags: MessageFlags.Ephemeral as const };
     if (interaction.replied || interaction.deferred) {
       await interaction.followUp(reply);
     } else {

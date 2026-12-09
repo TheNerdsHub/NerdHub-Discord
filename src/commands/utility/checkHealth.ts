@@ -62,7 +62,7 @@ const command: Command = {
       const endTime = Date.now();
       const responseTime = endTime - startTime;
 
-      let errorMessage = 'Unknown error occurred';
+      let errorMessage: string;
       let statusCode = 'Unknown';
 
       const message = error instanceof Error ? error.message : String(error);

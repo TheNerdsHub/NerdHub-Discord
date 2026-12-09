@@ -1,6 +1,6 @@
 import { invalidateQuoteMonitoringConfig } from '../../services/quoteService.js';
 import { apiFetch } from '../../lib/api.js';
-import { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, ChannelType } from 'discord.js';
+import { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, ChannelType, MessageFlags } from 'discord.js';
 import type { ChatInputCommandInteraction, CategoryChannel } from 'discord.js';
 import type { Command } from '../../types.js';
 import { logger } from '../../utils/logger.js';
@@ -19,7 +19,7 @@ const command: Command = {
 
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     if (!interaction.guild) return;
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     const channel = interaction.options.getChannel('channel', true);
     const isCategory = channel.type === ChannelType.GuildCategory;

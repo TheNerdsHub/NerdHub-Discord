@@ -1,5 +1,5 @@
 import { apiFetch } from '../../lib/api.js';
-import { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, ChannelType } from 'discord.js';
+import { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, ChannelType, MessageFlags } from 'discord.js';
 import type { ChatInputCommandInteraction, CategoryChannel } from 'discord.js';
 import type { Command } from '../../types.js';
 import { logger } from '../../utils/logger.js';
@@ -12,7 +12,7 @@ const command: Command = {
 
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     if (!interaction.guild) return;
-    await interaction.deferReply({ ephemeral: true });
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
     try {
       const response = await apiFetch(`/api/QuoteCategories/guild/${interaction.guild.id}`);

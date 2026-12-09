@@ -1,6 +1,6 @@
 import { gamePrice, type GamePrice } from '../../lib/game-price.js';
 import { apiFetch } from '../../lib/api.js';
-import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
+import { SlashCommandBuilder, EmbedBuilder, MessageFlags } from 'discord.js';
 import type { ChatInputCommandInteraction, VoiceChannel, GuildMember } from 'discord.js';
 import type { Command } from '../../types.js';
 import { logger } from '../../utils/logger.js';
@@ -130,7 +130,7 @@ const command: Command = {
         await interaction.editReply(`At least two distinct linked Steam accounts are required.${unlinked ? ` Unlinked or ambiguous: ${unlinked.slice(0, 1400)}` : ''}`);
         return;
       }
-      if (unlinked) await interaction.followUp({ content: `Excluded unlinked or ambiguous users: ${unlinked.slice(0, 1500)}.`, flags: 64 });
+      if (unlinked) await interaction.followUp({ content: `Excluded unlinked or ambiguous users: ${unlinked.slice(0, 1500)}.`, flags: MessageFlags.Ephemeral });
       const userList = users.map(user => displayNames.get(user.discordId) ?? user.nickname ?? user.username).join(', ');
       if (games.length === 0) {
         await interaction.editReply(`No shared games found for: ${userList.slice(0, 1800)}`);
