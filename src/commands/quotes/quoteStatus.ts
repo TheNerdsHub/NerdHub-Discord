@@ -1,7 +1,7 @@
+import { apiFetch } from '../../lib/api.js';
 import { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, ChannelType } from 'discord.js';
 import type { ChatInputCommandInteraction, CategoryChannel } from 'discord.js';
 import type { Command } from '../../types.js';
-import { env } from '../../config.js';
 import { logger } from '../../utils/logger.js';
 
 const command: Command = {
@@ -15,16 +15,17 @@ const command: Command = {
     await interaction.deferReply({ ephemeral: true });
 
     try {
-      const response = await fetch(`${env.API_URL_INTERNAL}/api/QuoteCategories/guild/${interaction.guild.id}`);
+      const response = await apiFetch(`/api/QuoteCategories/guild/${interaction.guild.id}`);
 
       if (response.ok) {
         const config = await response.json() as {
           categoryName: string;
+          channelType?: "single" | "category" | null;
           categoryId: string;
           updatedAt: string;
         };
 
-        const isCategory = !config.categoryName.startsWith('#');
+        const isCategory = (config.channelType ?? (config.categoryName.startsWith('#') ? 'single' : 'category')) === 'category';
 
         let description: string;
         const cached = interaction.guild.channels.cache.get(config.categoryId);
@@ -55,13 +56,15 @@ const command: Command = {
           .setFooter({ text: `Last updated: ${new Date(config.updatedAt).toLocaleString()}` });
 
         await interaction.editReply({ embeds: [embed] });
-      } else {
+      } else if (response.status === 404) {
         const embed = new EmbedBuilder()
           .setTitle('📊 Quote Monitoring Status')
           .setDescription('❌ **No Configuration Found**\n\nQuote monitoring is not currently set up. Use `/set-quote-channel` to configure it.')
           .setColor(0xff9900);
 
         await interaction.editReply({ embeds: [embed] });
+      } else {
+        throw new Error(`Quote configuration returned ${response.status}`);
       }
     } catch (error) {
       logger.error({ error }, 'Error checking quote status');

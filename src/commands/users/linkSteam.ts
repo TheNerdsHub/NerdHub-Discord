@@ -1,7 +1,7 @@
+import { apiFetch } from '../../lib/api.js';
 import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
 import type { ChatInputCommandInteraction } from 'discord.js';
 import type { Command } from '../../types.js';
-import { env } from '../../config.js';
 import { logger } from '../../utils/logger.js';
 
 const command: Command = {
@@ -50,11 +50,16 @@ const command: Command = {
     }
 
     try {
-      const response = await fetch(`${env.API_URL_INTERNAL}/api/Games/add-or-update-user-mapping`, {
+      const response = await apiFetch(`/api/Games/add-or-update-user-mapping`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ steamId, username, nickname, discordId }),
       });
+
+      if (response.status === 409) {
+        await interaction.editReply('That Steam account is already linked. Ask a NerdHub administrator to transfer it.');
+        return;
+      }
 
       if (response.ok) {
         const embed = new EmbedBuilder()

@@ -11,7 +11,8 @@
     "lint": "eslint src/",
     "format": "prettier --write 'src/**/*.ts'",
     "typecheck": "tsc --noEmit",
-    "deploy": "tsx src/deploy-commands.ts"
+    "deploy": "tsx src/deploy-commands.ts",
+    "test": "npm run build && node --test tests/*.test.mjs"
   },
   "repository": {
     "type": "git",
@@ -22,7 +23,7 @@
     "discord.js": "^14.26.4",
     "dotenv": "^16.5.0",
     "pino": "^9.6.0",
-    "zod": "^3.24.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

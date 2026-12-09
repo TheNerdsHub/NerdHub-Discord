@@ -1,7 +1,8 @@
+import { gamePrice, type GamePrice } from '../../lib/game-price.js';
+import { apiFetch } from '../../lib/api.js';
 import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
 import type { ChatInputCommandInteraction } from 'discord.js';
 import type { Command } from '../../types.js';
-import { env } from '../../config.js';
 import { logger } from '../../utils/logger.js';
 
 const command: Command = {
@@ -27,83 +28,31 @@ const command: Command = {
     }
 
     try {
-      let game: Record<string, unknown> | null = null;
-
-      if (appId) {
-        const response = await fetch(`${env.API_URL_INTERNAL}/api/Games/${appId}`);
-        if (!response.ok) {
-          throw new Error(`Failed to fetch game: ${response.statusText}`);
-        }
-        const data = await response.json() as Record<string, unknown>;
-        if (!data?.name) {
-          await interaction.editReply(`No game found with App ID ${appId}.`);
-          return;
-        }
-        game = data;
-      } else if (gameName) {
-        const response = await fetch(`${env.API_URL_INTERNAL}/api/Games`);
-        if (!response.ok) {
-          throw new Error(`Failed to fetch games: ${response.statusText}`);
-        }
-
-        const allGames = await response.json() as Record<string, unknown>[];
-
-        const exactMatches = allGames.filter(
-          (g) => typeof g.name === 'string' && g.name.toLowerCase() === gameName.toLowerCase(),
-        );
-
-        if (exactMatches.length > 0) {
-          game = exactMatches[0]!;
-        } else {
-          const partialMatches = allGames.filter(
-            (g) => typeof g.name === 'string' && g.name.toLowerCase().includes(gameName.toLowerCase()),
-          );
-
-          if (partialMatches.length === 0) {
-            await interaction.editReply(`No games found matching "${gameName}".`);
-            return;
-          }
-
-          if (partialMatches.length === 1) {
-            game = partialMatches[0]!;
-          } else {
-            const matchList = partialMatches
-              .slice(0, 10)
-              .map((g, i) => `${i + 1}. **${g.name}** (ID: ${g.appid})`)
-              .join('\n');
-
-            const embed = new EmbedBuilder()
-              .setTitle(`🔍 Multiple games found for "${gameName}"`)
-              .setDescription(`Found ${partialMatches.length} games. Showing first 10:\n\n${matchList}`)
-              .setColor(0xffa500)
-              .setFooter({ text: 'Use /getgame with the specific App ID to get details for a specific game.' });
-
-            await interaction.editReply({ embeds: [embed] });
-            return;
-          }
-        }
-      }
-
-      if (!game) {
-        await interaction.editReply('No game found.');
+      const params = new URLSearchParams(appId ? { appId: String(appId) } : { name: gameName ?? '' });
+      const response = await apiFetch(`/api/game-lookup?${params}`);
+      if (response.status === 404) {
+        await interaction.editReply(appId ? `No game found with App ID ${appId}.` : `No games found matching "${gameName}".`);
         return;
       }
-
-      const ownedBy = game.ownedBy as { steamId?: string[] } | undefined;
-      const steamIds: string[] = ownedBy?.steamId ?? [];
-
-      let usernamesMap: Record<string, { nickname?: string; username?: string }> = {};
-      if (steamIds.length > 0) {
-        const usernamesResponse = await fetch(`${env.API_URL_INTERNAL}/api/Games/get-usernames`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(steamIds),
-        });
-
-        if (usernamesResponse.ok) {
-          usernamesMap = await usernamesResponse.json() as Record<string, { nickname?: string; username?: string }>;
-        }
+      if (!response.ok) throw new Error(`Game lookup returned ${response.status}`);
+      const { game, ownerLabels, matches, hasMore } = await response.json() as {
+        game?: GamePrice & Record<string, unknown>;
+        ownerLabels?: Record<string, string>;
+        matches?: { name: string; appid: number }[];
+        hasMore?: boolean;
+      };
+      if (!game && matches?.length) {
+        const list = matches.map((match, index) =>
+          `${index + 1}. **${match.name}** (ID: ${match.appid})`).join('\n');
+        const embed = new EmbedBuilder()
+          .setTitle(`Multiple games found for "${gameName}"`.slice(0, 256))
+          .setDescription(list.slice(0, 4096))
+          .setFooter({ text: hasMore ? 'Showing the first 10 matches. Use the App ID for details.' : 'Use the App ID for details.' });
+        await interaction.editReply({ embeds: [embed] });
+        return;
       }
+      if (!game) throw new Error('Game lookup returned no game');
+      const steamIds = (game.ownedBy as { steamId?: string[] } | null)?.steamId ?? [];
 
       const platforms = Object.entries((game.platforms as Record<string, boolean>) ?? {})
         .filter(([, v]) => v)
@@ -114,7 +63,7 @@ const command: Command = {
         .join(', ') || 'Unknown';
 
       const ownedByDetails = steamIds
-        .map((id) => usernamesMap[id]?.nickname ?? usernamesMap[id]?.username ?? 'Unknown User')
+        .map((id) => ownerLabels?.[id] ?? 'Unknown User')
         .sort((a, b) => a.localeCompare(b))
         .join(', ') || 'Unknown';
 
@@ -130,11 +79,11 @@ const command: Command = {
         .join(', ') || 'None';
 
       const embed = new EmbedBuilder()
-        .setTitle(`🎮 ${game.name as string}`)
+        .setTitle(`🎮 ${game.name as string}`.slice(0, 256))
         .setURL(`https://store.steampowered.com/app/${game.appid}`)
-        .setDescription((game.shortDescription as string) ?? 'No description available.')
+        .setDescription(((game.shortDescription as string) || 'No description available.').slice(0, 4096))
         .addFields(
-          { name: '💰 Price', value: (game.priceOverview as { finalFormatted?: string })?.finalFormatted ?? ((game.isFree as boolean) ? 'Free' : 'N/A'), inline: true },
+          { name: '💰 Price', value: gamePrice(game), inline: true },
           { name: '🔢 App ID', value: String(game.appid), inline: true },
           { name: '🖥️ Platforms', value: platforms.join(', ') || 'Unknown', inline: true },
           { name: '🎯 Genres', value: genres, inline: true },
@@ -143,7 +92,7 @@ const command: Command = {
           { name: '🏗️ Developer', value: developerInfo.length > 50 ? `${developerInfo.slice(0, 47)}...` : developerInfo, inline: true },
           { name: '📢 Publisher', value: publisherInfo.length > 50 ? `${publisherInfo.slice(0, 47)}...` : publisherInfo, inline: true },
           { name: '📂 Categories', value: categories.length > 50 ? `${categories.slice(0, 47)}...` : categories, inline: true },
-          { name: '👥 Owned By', value: ownedByDetails.length > 1024 ? `${ownedByDetails.slice(0, 1021)}...` : ownedByDetails },
+          { name: '👥 Owned By', value: ownedByDetails.slice(0, 1024).length > 1024 ? `${ownedByDetails.slice(0, 1021)}...` : ownedByDetails },
         )
         .setColor(0x0099ff)
         .setFooter({ text: 'Powered by NerdHub' })

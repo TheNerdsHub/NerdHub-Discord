@@ -1,7 +1,8 @@
+import { gamePrice, type GamePrice } from '../../lib/game-price.js';
+import { apiFetch } from '../../lib/api.js';
 import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
 import type { ChatInputCommandInteraction } from 'discord.js';
 import type { Command } from '../../types.js';
-import { env } from '../../config.js';
 import { logger } from '../../utils/logger.js';
 
 const command: Command = {
@@ -43,33 +44,17 @@ const command: Command = {
     if (platform) queryParams.append('platform', platform);
 
     try {
-      const response = await fetch(`${env.API_URL_INTERNAL}/api/games?${queryParams.toString()}`);
-      if (!response.ok) {
-        throw new Error(`Failed to fetch games: ${response.statusText}`);
-      }
-
-      const games = await response.json() as Record<string, unknown>[];
-      if (games.length === 0) {
+      const response = await apiFetch(`/api/game-lookup/random?${queryParams}`);
+      if (response.status === 404) {
         await interaction.editReply('No games found with the specified filters.');
         return;
       }
-
-      const randomGame = games[Math.floor(Math.random() * games.length)]!;
-
-      const steamIds: string[] = ((randomGame.ownedBy as { steamId?: string[] })?.steamId) ?? [];
-
-      let usernamesMap: Record<string, { nickname?: string; username?: string }> = {};
-      if (steamIds.length > 0) {
-        const usernamesResponse = await fetch(`${env.API_URL_INTERNAL}/api/Games/get-usernames`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(steamIds),
-        });
-
-        if (usernamesResponse.ok) {
-          usernamesMap = await usernamesResponse.json() as Record<string, { nickname?: string; username?: string }>;
-        }
-      }
+      if (!response.ok) throw new Error(`Random game returned ${response.status}`);
+      const { game: randomGame, ownerLabels } = await response.json() as {
+        game: GamePrice & Record<string, unknown>;
+        ownerLabels: Record<string, string>;
+      };
+      const steamIds = (randomGame.ownedBy as { steamId?: string[] } | null)?.steamId ?? [];
 
       const platforms = Object.entries((randomGame.platforms as Record<string, boolean>) ?? {})
         .filter(([, v]) => v)
@@ -80,20 +65,20 @@ const command: Command = {
         .join(', ') || 'Unknown';
 
       const ownedByDetails = steamIds
-        .map((id) => usernamesMap[id]?.nickname ?? usernamesMap[id]?.username ?? 'Unknown User')
+        .map((id) => ownerLabels[id] ?? 'Unknown User')
         .sort((a, b) => a.localeCompare(b))
         .join(', ') || 'Unknown';
 
       const embed = new EmbedBuilder()
-        .setTitle(`🎮 ${randomGame.name as string}`)
+        .setTitle(`🎮 ${randomGame.name as string}`.slice(0, 256))
         .setURL(`https://store.steampowered.com/app/${randomGame.appid}`)
-        .setDescription((randomGame.shortDescription as string) ?? 'No description available.')
+        .setDescription(((randomGame.shortDescription as string) || 'No description available.').slice(0, 3500))
         .addFields(
-          { name: '💰 Price', value: (randomGame.priceOverview as { finalFormatted?: string })?.finalFormatted ?? ((randomGame.isFree as boolean) ? 'Free' : 'N/A'), inline: true },
+          { name: '💰 Price', value: gamePrice(randomGame).slice(0, 256), inline: true },
           { name: '🔢 App ID', value: String(randomGame.appid), inline: true },
           { name: '🖥️ Platforms', value: platforms.join(', ') || 'Unknown', inline: true },
-          { name: '🎯 Genres', value: genres, inline: true },
-          { name: '👥 Owned By', value: ownedByDetails },
+          { name: '🎯 Genres', value: genres.slice(0, 512), inline: true },
+          { name: '👥 Owned By', value: ownedByDetails.slice(0, 1024) },
         )
         .setColor(0x0099ff)
         .setFooter({ text: 'Powered by NerdHub' })

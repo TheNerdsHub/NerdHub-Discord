@@ -11,7 +11,7 @@ Discord bot for the NerdHub application, built with Discord.js v14 and TypeScrip
 - **Steam Linking**: Link your Discord account to your Steam ID.
 
 ## Tech Stack
-- **Runtime:** Node.js 22+
+- **Runtime:** Node.js 26 LTS
 - **Language:** TypeScript
 - **Framework:** Discord.js v14
 - **Validation:** Zod (env config)
@@ -21,7 +21,7 @@ Discord bot for the NerdHub application, built with Discord.js v14 and TypeScrip
 
 ### Prerequisites
 
-- [Node.js](https://nodejs.org/) (v22 or later)
+- [Node.js](https://nodejs.org/) (v26 LTS for deployment)
 - [npm](https://www.npmjs.com/)
 - A Discord Bot Token
 
@@ -33,9 +33,14 @@ Discord bot for the NerdHub application, built with Discord.js v14 and TypeScrip
    DISCORD_BOT_TOKEN="your-discord-bot-token-here"
    DISCORD_CLIENT_ID="your-discord-client-id"
    API_URL_INTERNAL="http://localhost:5000"
+   NERDHUB_API_TOKEN="same-shared-credential-as-the-app"
    ```
 
 ### Development
+
+Run `npm test` to build the bot and exercise every slash command, event registration,
+interaction dispatch, quote capture, and command deployment in the Node test runner.
+The tests use simulated Discord interactions and API responses without logging into Discord.
 
 1. **Install dependencies:**
    ```bash
@@ -64,3 +69,7 @@ Uses a multi-stage build to compile TS into a slim production image.
 ```bash
 docker build -f Dockerfile.discordbot -t nerdhub-discord .
 ```
+
+When the backend and bot run through NerdHub Compose, the bot uses `http://app:8080`.
+Set `NERDHUB_API_TOKEN` to the app's shared machine credential. The Discord bot token
+is a separate credential used only to connect to Discord.

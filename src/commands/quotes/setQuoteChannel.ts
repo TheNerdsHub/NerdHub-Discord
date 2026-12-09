@@ -1,7 +1,8 @@
+import { invalidateQuoteMonitoringConfig } from '../../services/quoteService.js';
+import { apiFetch } from '../../lib/api.js';
 import { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, ChannelType } from 'discord.js';
 import type { ChatInputCommandInteraction, CategoryChannel } from 'discord.js';
 import type { Command } from '../../types.js';
-import { env } from '../../config.js';
 import { logger } from '../../utils/logger.js';
 
 const command: Command = {
@@ -33,15 +34,17 @@ const command: Command = {
         guildId: interaction.guild.id,
         categoryId: channel.id,
         categoryName: isCategory ? channel.name : `#${channel.name}`,
+        channelType: isCategory ? 'category' : 'single',
       };
 
-      const response = await fetch(`${env.API_URL_INTERNAL}/api/QuoteCategories`, {
+      const response = await apiFetch(`/api/QuoteCategories`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
 
       if (response.ok) {
+        invalidateQuoteMonitoringConfig(interaction.guild.id);
         let description: string;
         let title: string;
 

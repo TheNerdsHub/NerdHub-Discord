@@ -4,9 +4,24 @@ on:
   push:
     branches:
       - main
+  pull_request:
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci
+      - run: npm test
   build-and-push:
+    if: github.event_name == 'push'
+    needs: test
     runs-on: ubuntu-latest
 
     steps:
@@ -43,6 +58,7 @@ jobs:
           file: Dockerfile.discordbot
           platforms: linux/amd64
           push: true
+          build-args: VERSION=${{ steps.gen_ts.outputs.timestamp }}
           tags: |
             ghcr.io/thenerdshub/nerdhub-discord:${{ steps.gen_ts.outputs.timestamp }}
             ghcr.io/thenerdshub/nerdhub-discord:latest
