@@ -5,6 +5,7 @@ const envSchema = z.object({
   DISCORD_BOT_TOKEN: z.string().min(1, 'DISCORD_BOT_TOKEN is required'),
   API_URL_INTERNAL: z.string().url('API_URL_INTERNAL must be a valid URL'),
   NERDHUB_API_TOKEN: z.string().min(1).optional(),
+  DISCORD_VERSION_PORT: z.coerce.number().int().min(1).max(65535).optional(),
 });
 
 function validateEnv() {

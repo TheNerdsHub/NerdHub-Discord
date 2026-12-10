@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { afterEach, mock, test } from 'node:test';
 import { Events, GatewayIntentBits } from 'discord.js';
 import { mockApi, mockInteraction } from './support.mjs';
@@ -9,8 +10,20 @@ const { loadEvents } = await import('../dist/handlers/eventLoader.js');
 const { default: interactionEvent } = await import('../dist/events/interactionCreate.js');
 const { apiFetch } = await import('../dist/lib/api.js');
 const { gamePrice } = await import('../dist/lib/game-price.js');
+const { createVersionServer } = await import('../dist/version-server.js');
 
 afterEach(() => mock.restoreAll());
+
+test('the internal version endpoint returns the deployed build', async t => {
+  const server = createVersionServer('v2024.01.01.000000').listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const response = await fetch(base + '/version');
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { version: 'v2024.01.01.000000' });
+  assert.equal((await fetch(base + '/version', { method: 'POST' })).status, 404);
+});
 
 test('client has the gateway intents needed for channels, membership and quote content', async () => {
   const client = createClient();
