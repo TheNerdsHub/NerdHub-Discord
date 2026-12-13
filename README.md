@@ -1,6 +1,6 @@
 # NerdHub-Discord
 
-Discord bot for the NerdHub application, built with Discord.js v14 and TypeScript. The bot uses slash commands for all interactions and integrates with the NerdHub-Backend to fetch game data, monitor quotes, and link Steam profiles.
+Discord bot for the NerdHub application, built with Discord.js v14 and TypeScript. The bot uses slash commands for all interactions and integrates with the NerdHub-Backend to fetch game data and monitor quotes.
 
 ## Features
 
@@ -8,7 +8,7 @@ Discord bot for the NerdHub application, built with Discord.js v14 and TypeScrip
 - **Game Details**: Fetch and display detailed information for a specific game by App ID or name.
 - **Shared Games**: Find games that are shared among multiple users in a channel.
 - **Quote System**: Monitor designated channels for quotes, randomly fetch quotes, and see the quote of the day.
-- **Steam Linking**: Link your Discord account to your Steam ID.
+- **Steam accounts** — Manage Steam and Discord IDs in the NerdHub admin console. Re-register commands after upgrading to remove the old self-link command.
 
 ## Tech Stack
 - **Runtime:** Node.js 26 LTS
@@ -53,10 +53,10 @@ The tests use simulated Discord interactions and API responses without logging i
 
 ### Build & Production
 
-1. **Deploy slash commands:**
+1. **Deploy slash commands** using the application ID and the same guild ID as before. Omit the guild ID for global registration.
    ```bash
    npm run build
-   node dist/deploy-commands.js
+   node dist/deploy-commands.js <client-id> [guild-id]
    ```
 2. **Start the compiled bot:**
    ```bash

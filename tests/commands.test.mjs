@@ -17,7 +17,7 @@ afterEach(() => mock.restoreAll());
 
 test('command registry serializes every definition and preserves permission and range rules', async () => {
   assert.deepEqual([...client.commands.keys()].sort(), [
-    'check-health', 'getgame', 'link-steam', 'ping', 'quote-of-the-day', 'quote-status', 'random-quote',
+    'check-health', 'getgame', 'ping', 'quote-of-the-day', 'quote-status', 'random-quote',
     'randomgame', 'set-quote-channel', 'sharedgame',
   ]);
   for (const [name, command] of client.commands) {
@@ -158,26 +158,6 @@ for (const [name, suffix] of [['random-quote', 'random'], ['quote-of-the-day', '
     assert.ok(embed.fields.every(field => field.value));
   });
 }
-
-test('link-steam rejects invalid fields and preserves a 17-digit ID, nickname and Discord identity', async () => {
-  const steamid = '76561198000000001';
-  const outcomes = [fail(409), new Response('invalid link', { status: 400 }), Response.json({}), new Error('fetch failed')];
-  const fetch = mockApi(async request => {
-    assert.deepEqual(await request.json(), { steamId: steamid, username: 'Valid gamer', nickname: 'Fixture',
-      discordId: '9007199254740993' });
-    const next = outcomes.shift();
-    if (next instanceof Error) throw next;
-    return next;
-  });
-  assert.match((await run(get('link-steam'), { steamid: '１２３', username: 'Gamer' })).embed.title, /Invalid Steam ID/);
-  assert.match((await run(get('link-steam'), { steamid, username: 'x' })).embed.title, /Invalid Username/);
-  assert.equal(fetch.mock.callCount(), 0);
-  const input = { steamid, username: 'Valid gamer', nickname: 'Fixture' };
-  assert.match((await run(get('link-steam'), input)).reply, /already linked/);
-  assert.match((await run(get('link-steam'), input)).embed.description, /invalid link/);
-  assert.match((await run(get('link-steam'), input)).embed.description, new RegExp(steamid));
-  assert.match((await run(get('link-steam'), input)).embed.title, /Connection Error/);
-});
 
 test('quote status distinguishes missing settings, deleted channels and service errors', async () => {
   const guild = { id: '100', channels: { cache: new Collection() } };

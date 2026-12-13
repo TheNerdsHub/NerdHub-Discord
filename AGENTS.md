@@ -38,8 +38,6 @@ src/
       quoteOfTheDay.ts  — Daily quote
       quoteStatus.ts    — Show quote monitoring config
       setQuoteChannel.ts— Configure quote monitoring
-    users/
-      linkSteam.ts      — Link Discord to Steam
     utility/
       checkHealth.ts    — Bot health check
   services/
@@ -60,7 +58,6 @@ src/
 | `/quote-of-the-day` | Daily quote (gold embed) |
 | `/quote-status` | Check quote monitoring (admin) |
 | `/set-quote-channel` | Set quote monitoring target (admin) |
-| `/link-steam` | Link Discord to Steam ID |
 | `/check-health` | Bot health + API status |
 
 ## Development

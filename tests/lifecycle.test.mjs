@@ -129,7 +129,7 @@ for (const script of ['deploy', 'delete']) {
       assert.equal(route, suffix);
       if (script === 'delete') assert.deepEqual(body, []);
       else {
-        assert.equal(body.length, 10);
+        assert.equal(body.length, 9);
         assert.ok(body.some(command => command.name === 'set-quote-channel'));
       }
     });
