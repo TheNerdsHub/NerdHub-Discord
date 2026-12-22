@@ -43,7 +43,7 @@ test('client has the gateway intents needed for channels, membership and quote c
 });
 
 function slash(command, { id = 'first', chat = true, exists = true, name = 'example', deferred = false } = {}) {
-  return mockInteraction({}, { isChatInputCommand: () => chat, commandName: name, deferred,
+  return mockInteraction({}, { isAutocomplete: () => false, isChatInputCommand: () => chat, commandName: name, deferred,
     user: { id }, client: { commands: new Map(exists ? [[name, command]] : []) } });
 }
 
@@ -129,7 +129,7 @@ for (const script of ['deploy', 'delete']) {
       assert.equal(route, suffix);
       if (script === 'delete') assert.deepEqual(body, []);
       else {
-        assert.equal(body.length, 9);
+        assert.equal(body.length, 10);
         assert.ok(body.some(command => command.name === 'set-quote-channel'));
       }
     });

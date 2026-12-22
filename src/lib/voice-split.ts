@@ -1,0 +1,221 @@
+import {
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ChannelType,
+  ComponentType,
+  EmbedBuilder,
+  MessageFlags,
+  PermissionFlagsBits,
+  channelMention,
+  userMention,
+} from 'discord.js';
+import type { ChatInputCommandInteraction, Guild, Message, VoiceChannel } from 'discord.js';
+import { logger } from '../utils/logger.js';
+
+const moveButton = 'sharedgame:move';
+const cancelButton = 'sharedgame:cancel';
+export const gamePicker = 'sharedgame:game';
+const activeMoves = new Set<string>();
+
+interface VoiceGroup {
+  channel: VoiceChannel;
+  players: string[];
+  label: string;
+}
+
+export function shufflePlayers(players: string[]): void {
+  for (let last = players.length - 1; last > 0; last--) {
+    const picked = Math.floor(Math.random() * (last + 1));
+    const lastPlayer = players[last]!;
+    players[last] = players[picked]!;
+    players[picked] = lastPlayer;
+  }
+}
+
+export function splitRemainingPlayers(players: string[], channelCount: number): string[][] {
+  const count = Math.min(channelCount, players.length);
+  return Array.from({ length: count }, (_, index) =>
+    players.slice(Math.ceil((index * players.length) / count), Math.ceil(((index + 1) * players.length) / count)),
+  );
+}
+
+export async function pickSplitGame(
+  interaction: ChatInputCommandInteraction,
+  message: Message,
+): Promise<number | null> {
+  const choice = await message
+    .awaitMessageComponent({
+      componentType: ComponentType.StringSelect,
+      filter: async (click) => {
+        if (click.customId !== gamePicker) return false;
+        if (click.user.id === interaction.user.id) return true;
+        await click
+          .reply({ content: 'Only the command author can select a game.', flags: MessageFlags.Ephemeral })
+          .catch(() => undefined);
+        return false;
+      },
+      time: 120_000,
+    })
+    .catch(() => null);
+  if (!choice) {
+    await interaction.editReply({ components: [] }).catch(() => undefined);
+    return null;
+  }
+  await choice.deferUpdate();
+  return Number(choice.values[0]);
+}
+
+function checkMovePermissions(
+  guild: Guild,
+  invokerId: string,
+  source: VoiceChannel,
+  groups: VoiceGroup[],
+): string | null {
+  const invoker = guild.members.cache.get(invokerId);
+  const bot = guild.members.me;
+  if (!invoker || !source.permissionsFor(invoker)?.has(PermissionFlagsBits.MoveMembers))
+    return 'You need Move Members in the source voice channel.';
+  if (!bot || !source.permissionsFor(bot)?.has(PermissionFlagsBits.MoveMembers))
+    return 'I need Move Members in the source voice channel.';
+
+  for (const { channel, players } of groups) {
+    if (guild.channels.cache.get(channel.id)?.type !== ChannelType.GuildVoice)
+      return 'A destination voice channel is no longer available.';
+    if (channel.id === source.id) continue;
+    const movePermissions = [
+      PermissionFlagsBits.ViewChannel,
+      PermissionFlagsBits.Connect,
+      PermissionFlagsBits.MoveMembers,
+    ];
+    if (!channel.permissionsFor(invoker)?.has(movePermissions))
+      return `You need View Channel, Connect, and Move Members in ${channelMention(channel.id)}.`;
+    if (!channel.permissionsFor(bot)?.has(movePermissions))
+      return `I need View Channel, Connect, and Move Members in ${channelMention(channel.id)}.`;
+    if (channel.userLimit && new Set([...channel.members.keys(), ...players]).size > channel.userLimit)
+      return `There isn’t room for the whole group in ${channelMention(channel.id)}.`;
+    for (const id of players) {
+      const player = source.members.get(id);
+      if (
+        player &&
+        !channel.permissionsFor(player)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect])
+      )
+        return `${userMention(id)} cannot join ${channelMention(channel.id)}.`;
+    }
+  }
+  return null;
+}
+
+async function moveGroups(
+  interaction: ChatInputCommandInteraction,
+  source: VoiceChannel,
+  groups: VoiceGroup[],
+): Promise<string> {
+  const guild = source.guild;
+  if (activeMoves.has(guild.id)) return 'A voice move is already running. Try again after it finishes.';
+  const permissionsError = checkMovePermissions(guild, interaction.user.id, source, groups);
+  if (permissionsError) return permissionsError;
+  if (groups.some(({ players }) => players.some((id) => !source.members.has(id))))
+    return 'The voice roster changed before confirmation. Run /sharedgame again to build a fresh split.';
+
+  activeMoves.add(guild.id);
+  let moved = 0;
+  let stayed = 0;
+  const skipped: string[] = [];
+  try {
+    for (const { channel, players } of groups) {
+      if (channel.id === source.id) {
+        stayed += players.length;
+        continue;
+      }
+      const arrivals: string[] = [];
+      for (const id of players) {
+        const member = source.members.get(id);
+        const full =
+          channel.userLimit && new Set([...channel.members.keys(), ...arrivals, id]).size > channel.userLimit;
+        if (
+          member?.voice.channelId !== source.id ||
+          full ||
+          !channel.permissionsFor(member)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect])
+        ) {
+          skipped.push(id);
+          continue;
+        }
+        try {
+          await member.voice.setChannel(channel.id, `NerdHub voice split requested by ${interaction.user.id}`);
+          arrivals.push(id);
+          moved++;
+        } catch (error) {
+          logger.warn({ error, memberId: id, channelId: channel.id }, 'Could not move player for sharedgame');
+          skipped.push(id);
+        }
+      }
+    }
+  } finally {
+    activeMoves.delete(guild.id);
+  }
+
+  const failures = skipped.length ? ` Couldn’t move ${skipped.length}: ${skipped.map(userMention).join(', ')}.` : '';
+  return `Moved ${moved}. Already in the assigned channel: ${stayed}.${failures}`.slice(0, 2000);
+}
+
+export async function confirmVoiceSplit(
+  interaction: ChatInputCommandInteraction,
+  source: VoiceChannel,
+  groups: VoiceGroup[],
+  title: string,
+  note?: string,
+): Promise<void> {
+  const description = groups
+    .map(
+      ({ channel, players, label }) =>
+        `**${label} (${players.length}) → ${channelMention(channel.id)}**\n${players.map(userMention).join(', ')}`,
+    )
+    .join('\n\n');
+  const embed = new EmbedBuilder()
+    .setTitle(title)
+    .setDescription(note ? `${description}\n\n${note}` : description)
+    .setColor(0x00ff00);
+  const allowedMentions = { parse: [] as const };
+  const permissionsError = checkMovePermissions(source.guild, interaction.user.id, source, groups);
+  if (permissionsError) {
+    await interaction.editReply({ content: permissionsError, embeds: [embed], components: [], allowedMentions });
+    return;
+  }
+
+  const actions = new ActionRowBuilder<ButtonBuilder>().addComponents(
+    new ButtonBuilder().setCustomId(moveButton).setLabel('Move players').setStyle(ButtonStyle.Primary),
+    new ButtonBuilder().setCustomId(cancelButton).setLabel('Cancel').setStyle(ButtonStyle.Secondary),
+  );
+  const message = await interaction.editReply({ embeds: [embed], components: [actions], allowedMentions });
+  const decision = await message
+    .awaitMessageComponent({
+      componentType: ComponentType.Button,
+      filter: async (click) => {
+        if (click.customId !== moveButton && click.customId !== cancelButton) return false;
+        if (click.user.id === interaction.user.id) return true;
+        await click
+          .reply({
+            content: 'Only the command author can confirm this split.',
+            flags: MessageFlags.Ephemeral,
+          })
+          .catch(() => undefined);
+        return false;
+      },
+      time: 120_000,
+    })
+    .catch(() => null);
+  if (!decision) {
+    await interaction.editReply({ content: 'Voice split expired.', components: [] }).catch(() => undefined);
+    return;
+  }
+  await decision.deferUpdate();
+  await interaction.editReply({
+    content: decision.customId === cancelButton ? 'Voice split canceled.' : 'Moving players…',
+    components: [],
+  });
+  if (decision.customId === cancelButton) return;
+
+  const content = await moveGroups(interaction, source, groups);
+  await interaction.editReply({ content, allowedMentions });
+}

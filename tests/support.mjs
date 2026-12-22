@@ -4,6 +4,7 @@ import { mock } from 'node:test';
 Object.assign(process.env, {
   DISCORD_BOT_TOKEN: 'fixture-credential',
   API_URL_INTERNAL: 'https://nerdhub.invalid///',
+  NERDHUB_PUBLIC_URL: 'https://hub.example.org/',
   NERDHUB_API_TOKEN: 'fixture-api-token',
   NODE_ENV: 'production',
   LOG_LEVEL: 'silent',
@@ -31,6 +32,7 @@ export function mockInteraction(input = {}, extra = {}) {
   const interaction = {
     user: { id: '9007199254740993' },
     options: {
+      getSubcommand: () => input.subcommand,
       getChannel: key => input[key] ?? null,
       getString: key => input[key] ?? null,
       getInteger: key => input[key] ?? null,
