@@ -142,6 +142,12 @@ test('sharedgame handles manual input, no voice or users, ambiguous accounts, no
 });
 
 for (const [name, suffix] of [['random-quote', 'random'], ['quote-of-the-day', 'daily']]) {
+  test(`${name} preserves speaker lines without extra quotation marks`, async () => {
+    const quoteText = 'Scout: "Ready?"\nMage: "Always."';
+    mockApi(() => Response.json({ quoteText, quotedPersons: ['Scout', 'Mage'], submitter: 'Test', timestamp: '2026-01-01' }));
+    assert.equal((await run(get(name))).embed.description, quoteText);
+  });
+
   test(`${name} reports empty and failed archives and displays long quotes with missing attribution`, async () => {
     const outcomes = [fail(404), fail(503), Response.json({
       quoteText: 'Q'.repeat(5000), quotedPersons: [], submitter: '', timestamp: '2024-03-01T00:00:00Z',

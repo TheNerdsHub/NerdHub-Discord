@@ -1,3 +1,4 @@
+import { quoteDescription } from '../../lib/quote-text.js';
 import { apiFetch } from '../../lib/api.js';
 import { SlashCommandBuilder, EmbedBuilder } from 'discord.js';
 import type { ChatInputCommandInteraction } from 'discord.js';
@@ -33,7 +34,7 @@ const command: Command = {
 
       const embed = new EmbedBuilder()
         .setTitle('📅 Quote of the Day')
-        .setDescription(`"${quote.quoteText.slice(0, 4094)}"`)
+        .setDescription(quoteDescription(quote.quoteText))
         .addFields(
           { name: '🗣️ Quoted Person(s)', value: quote.quotedPersons.join(', ').slice(0, 512) || 'Unknown', inline: true },
           { name: '📝 Submitted by', value: quote.submitter.slice(0, 512) || 'Unknown', inline: true },
