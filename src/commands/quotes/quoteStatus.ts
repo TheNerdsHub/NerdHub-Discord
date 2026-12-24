@@ -13,6 +13,10 @@ const command: Command = {
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     if (!interaction.guild) return;
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+      await interaction.editReply('Only server administrators can manage quote monitoring.');
+      return;
+    }
 
     try {
       const response = await apiFetch(`/api/QuoteCategories/guild/${interaction.guild.id}`);

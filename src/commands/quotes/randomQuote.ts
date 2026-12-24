@@ -11,10 +11,14 @@ const command: Command = {
     .setDescription('Get a random quote from the collection.'),
 
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
+    if (!interaction.guild) {
+      await interaction.reply('Run this command in a server to see its quotes.');
+      return;
+    }
     await interaction.deferReply();
 
     try {
-      const response = await apiFetch(`/api/Quotes/random`);
+      const response = await apiFetch(`/api/Quotes/random?guildId=${interaction.guild.id}`);
 
       if (response.status === 404) {
         await interaction.editReply('No quotes found in the database.');

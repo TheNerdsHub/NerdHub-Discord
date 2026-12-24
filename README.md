@@ -1,91 +1,106 @@
 # NerdHub-Discord
 
-Discord bot for the NerdHub application, built with Discord.js v14 and TypeScript. The bot uses slash commands for all interactions and integrates with the NerdHub-Backend to fetch game data and monitor quotes.
+NerdHub's Discord.js bot looks up games, finds games a group can play, splits voice channels into teams, runs brackets, and collects quotes. It uses the NerdHub API for game data, account links, brackets, and quotes.
 
-## Features
+## Install the Bot
 
-- **Random Game Suggestions**: Get a random game suggestion from the NerdHub library, with filters for genres and platforms.
-- **Game Details**: Fetch and display detailed information for a specific game by App ID or name.
-- **Shared Games and Teams**: Use `/sharedgame` to find games for your voice channel or shuffle its players into two teams. List spectators in `blacklist` to exclude them from either mode.
-- **Brackets** — Enter the Discord server ID when creating a master bracket in NerdHub. Anyone in that server can use `/bracket status` to show the newest unfinished bracket, or the newest completed one when all are finished. Use the optional `bracket` picker to select a specific event. Members with Manage Server can use `/bracket winner` and select the bracket, match number, and winning entrant. Use the web page for corrections.
-- **Quote System**: Monitor designated channels for quotes, randomly fetch quotes, and see the quote of the day.
-- **Steam accounts** — Manage Steam and Discord IDs in the NerdHub admin console. Re-register commands after upgrading to remove the old self-link command.
+1. Install the app in your server with the `bot` and `applications.commands` scopes. Start with no server-wide management permissions. Grant the channel permissions below only where each feature runs. **The bot never needs Administrator.**
+2. Under **Developer Portal → Bot → Privileged Gateway Intents**, enable **Server Members Intent** and **Message Content Intent**. The current client requests both at startup. Discord may require approval for a verified app. [Discord gateway intents](https://docs.discord.com/developers/events/gateway#privileged-intents)
+3. Configure the environment and [register the commands](#run-and-register-commands). Under **Server Settings → Integrations**, restrict commands to the channels and roles that should use them.
 
-## Tech Stack
-- **Runtime:** Node.js 26 LTS
-- **Language:** TypeScript
-- **Framework:** Discord.js v14
-- **Validation:** Zod (env config)
-- **Logging:** Pino (structured JSON)
+## Commands and Minimum Permissions
 
-## Getting Started
+For every row, the caller needs **View Channel** and **Use Application Commands** in the channel where they run the command, plus access under the server's integration settings. The table lists **additional** permissions. Square brackets mark optional arguments.
 
-### Shared games and teams
+The bot replies through [Discord interaction webhooks](https://docs.discord.com/developers/interactions/receiving-and-responding#followup-messages). The slash commands do not post ordinary channel messages or need Manage Webhooks. Permissions for reading messages, reacting, and moving members apply separately in the affected channels.
 
-- `/sharedgame` recommends games whose configured player range includes the whole group. Set that range under **Admin → Manage Games → Party settings** in NerdHub. Games without a saved range are skipped because Steam category tags do not specify capacity.
-- Free-to-claim Steam games can qualify without a prior owner or a linked Steam account. They never count against `max_buyers`.
-- Use `party_size:4` to look for a four-player game within a larger roster. Results show available owners and how many additional copies the smaller group needs.
-- Party settings can record a higher maximum with a mod and whether the host or everyone needs to install it. Discord flags the mod requirement when the requested group exceeds the unmodded maximum.
-- For games that need a copy per player, the bot checks ownership and can show verified Steam sales where up to two players need to buy. Use `max_buyers:0` to skip purchase suggestions. For party games where a single copy is enough, the bot shows an owner who can host. Players without a linked Steam account still count toward the party and can join single-copy games.
-- Choose **Shuffle teams** for `mode` to randomize the current voice channel. The default split is 4–4 for eight players and 4–3 for seven. Set `team1_size:5` with eight players for a 5–3 split. Team shuffling uses the voice roster and works without linked Steam accounts.
-- To move shuffled teams, choose your gaming channels in `channel_a` and `channel_b`, then confirm **Move players**. Players assigned to the channel they’re already in stay there.
-- To split for a game, set a smaller `party_size` and select `channel_a` and `channel_b`, with `channel_c` optional. Pick a game from the results. The group for that game goes to Channel A, and everyone else is split across the other selected channels to pick their own games. The preview names the host or buyers when needed.
-- Only the person who ran the command can confirm. They and the bot need **Move Members** in the source and **View Channel**, **Connect**, and **Move Members** in each destination used for moves. Bots and blacklisted spectators stay put.
+| Command | What it does | Caller | Bot |
+| --- | --- | --- | --- |
+| `/ping` | Replies with Pong. Five-second cooldown per user. | None | None |
+| `/check-health` | Privately reports API readiness, latency, build information and the configured public API address. | None | None |
+| `/getgame [appid] [name]` | Shows a game or lists matching titles. Supply at least one argument. The Steam App ID takes precedence. | None | None |
+| `/randomgame [genre] [platform]` | Picks a game. Filter by Action, Adventure, RPG or Strategy and by Windows, Mac or Linux support. | None | None |
+| `/sharedgame users:…` | Finds games for a list of names or Steam IDs. | None | None |
+| `/sharedgame [channel] [mode]` | Finds games for a voice roster or shuffles two teams without moving anyone. | View Channel in the source | View Channel in the source |
+| `/sharedgame channel_a:… channel_b:… [channel_c]` | Previews a split and moves connected players after confirmation. | [Voice permissions](#voice-permissions) | [Voice permissions](#voice-permissions) |
+| `/shortlist [visibility]` | Previews up to five picks from the web planner. Use `visibility:channel` to post. | None | None |
+| `/bracket status [bracket]` | Shows the selected event, otherwise the newest unfinished event or the most recent completed one. | None | None |
+| `/bracket winner bracket:… match:… winner:…` | Records a winner for a ready matchup. | **Manage Server** | None |
+| `/find-quote search:…` | Privately searches the current server’s quotes by text, speaker or submitter. | None | None |
+| `/random-quote` | Shows a random saved quote from this server. | None | None |
+| `/quote-of-the-day` | Shows this server’s daily quote. | None | None |
+| `/quote-status` | Privately shows the server's monitoring configuration. | **Administrator** | None |
+| `/set-quote-channel channel:…` | Privately configures one text channel or category. | **Administrator** | None to configure. See [Quote Capture](#quote-capture) to collect messages. |
 
-### Prerequisites
+The two quote administration commands check **Administrator** at execution as well as declaring [default member permissions](https://docs.discord.com/developers/interactions/application-commands#permissions). Delegating a command alone does not grant access. The bot checks **Manage Server** (`ManageGuild`) itself for `/bracket winner`, including autocomplete. Select **Enable Discord commands** when creating a master bracket in NerdHub. Use the web page to correct a recorded result. For competitive brackets the status includes the pick deadline and winner entry opens only after that deadline. The web board shows standings and corrections.
 
-- [Node.js](https://nodejs.org/) (v26 LTS for deployment)
-- [npm](https://www.npmjs.com/)
-- A Discord Bot Token
+## Shared Games and Teams
 
-### Configuration
+Run `/sharedgame` in the text channel where the result should appear. The bot starts with a private reply. Errors, empty results, selection prompts, cancellations, timeouts, incomplete moves and account-link warnings stay private. Only a successful result is posted to the channel. That result can include player names and team assignments.
 
-1. Create a `.env` file in the root of the project (see `.env.example`).
-2. Add the following environment variables to the `.env` file:
-   ```env
-   DISCORD_BOT_TOKEN="your-discord-bot-token-here"
-   DISCORD_CLIENT_ID="your-discord-client-id"
-   API_URL_INTERNAL="http://localhost:5000"
-   NERDHUB_PUBLIC_URL="https://hub.example.org"
-   NERDHUB_API_TOKEN="same-shared-credential-as-the-app"
-   ```
+- **Choose the roster.** Join a voice channel or choose one in `channel`. Bots are skipped. Use `blacklist` for comma-separated, case-insensitive parts of spectators' usernames, global names or display names. For a game search without voice access, supply `users` with comma-separated nicknames, usernames or Steam IDs. Include at least two players.
+- **Find Games** is the default mode (`games`). Use `limit` for 1–25 results (default 10). The default `max_buyers:0` prioritizes games that need no purchases. Allow 1 or 2 buyers to include compatible discounted copies. Use `mods:include` (default), `mods:off` or `mods:only`. Set `store` to restrict copies to one store. Use `compatibility:unknown` to include labeled, unverified combinations. Use `unverified:include` to add shared titles with unknown multiplayer support. Leave Mods at its default for this search. Enough players must own the same edition. Confirmed solo decisions and explicit exclusions still apply. Use `party_size` (2–100) to find a game for a subgroup, such as four out of seven players.
+- **Shuffle Teams** (`teams`) splits the voice roster at random. Seven players split 4–3. With eight players, `team1_size:5` makes a 5–3 split. Both teams must have at least one player. Team mode needs no linked accounts.
+- **Move players** by choosing two distinct voice channels in `channel_a` and `channel_b`. In team mode each team goes to its own channel. In game mode set `party_size` below the roster size, pick a game for A, and optionally add `channel_c` to share the remaining players with B. Only the caller can select a game or confirm the preview. Each prompt expires after two minutes. Players assigned to their current channel stay there.
 
-### Development
+Link Steam and Discord IDs under **Admin → Accounts**. Display handles in My Profile are independent. In **Admin → Games → Manage Games → Party Settings**, choose the edition and confirm native, mod-only, native plus mod, or solo. Record the player range, connection, copy requirement and compatible editions and stores for each mode. Add a tested version, installation audience and HTTPS guide when available. **Admin → Games → Party Play** prioritizes reported issues and commonly owned titles awaiting review.
 
-Set `NERDHUB_PUBLIC_URL` to the address members use to open NerdHub. If omitted, status embeds show the bracket path. Re-register commands after upgrading to enable `/bracket status` for server members.
+The API checks actual editions, roster and mode before ranking and limiting results. A store Multiplayer tag is a review hint. Confirmed mod-only games qualify without it. Voice searches include online and remote play. Select in-person play in the web planner for LAN or local games. Players without linked accounts count toward the group size and can join free-to-claim or single-copy games. A group that owns compatible copies can play even if no price was found. The preview keeps the selected host and identifies any missing copies before a voice move.
 
-Run `npm test` to build the bot and exercise every slash command, event registration,
-interaction dispatch, quote capture, and command deployment in the Node test runner.
-The tests use simulated Discord interactions and API responses without logging into Discord.
+In **Game Night**, select players, systems and constraints. Save up to five matches to the shared group shortlist. It stays available until a member replaces it. Use `/shortlist` to preview it privately and select **Post to this channel** to share. The list contains recommendations and setup details without the player roster.
 
-1. **Install dependencies:**
-   ```bash
-   npm install
-   ```
-2. **Start the hot-reload dev server:**
-   ```bash
-   npm run dev
-   ```
+### Voice Permissions
 
-### Build & Production
+| Where | Bot and person running the command | Players |
+| --- | --- | --- |
+| Source, roster lookup or shuffle only | **View Channel** | Already in the channel |
+| Source, moving players out | **View Channel** and **Move Members** | Already in the channel |
+| Each destination receiving players | **View Channel**, **Connect** and **Move Members** | **View Channel** and **Connect** in their assigned destination |
 
-1. **Deploy slash commands** using the application ID and the same guild ID as before. Omit the guild ID for global registration.
-   ```bash
-   npm run build
-   node dist/deploy-commands.js <client-id> [guild-id]
-   ```
-2. **Start the compiled bot:**
-   ```bash
-   npm start
-   ```
+The bot reads the roster through `Guilds`, `GuildVoiceStates` and `GuildMembers`. It does not join voice or need **Speak**. **Connect** lets Discord accept a move to a destination. It cannot make a disconnected person join a call. NerdHub checks access and channel capacity again before moving players. [Discord's member move requirements](https://docs.discord.com/developers/resources/guild#modify-guild-member)
 
-## Docker
+Check both category and channel overrides for the bot, caller and players. Denying **View Channel** hides the channel, and denying **Connect** can suppress other voice permissions. Grant **Connect** in the source too if it doubles as a destination or a deny prevents moves. [Discord's implicit permissions](https://docs.discord.com/developers/topics/permissions#implicit-permissions)
 
-Uses a multi-stage build to compile TS into a slim production image.
-```bash
-docker build -f Dockerfile.discordbot -t nerdhub-discord .
+### Quote Capture
+
+Give the bot **View Channel** in the selected text channel or each monitored text channel under the selected category. The bot uses `GuildMessages` and `MessageContent` to read new messages. For the receipt reaction, add **Read Message History** and **Add Reactions** there. The quote is saved before the bot attempts the reaction. [Discord's reaction permissions](https://docs.discord.com/developers/resources/message#create-reaction)
+
+The bot scopes capture, search, random and daily reads to the Discord server. The website combines all servers and older quotes in this installation. The in-memory capture queue allows six concurrent tasks and 200 waiting messages. Transient configuration and save failures get up to three attempts. A failed reaction is logged separately. A restart can drop pending messages.
+
+For a single speaker, send `"Just one more round." - Alice`. For multiple speakers, send one message with a quoted line per person.
+
+```text
+Alice: "One more round?"
+Sam: "Only if we switch teams."
 ```
 
-When the backend and bot run through NerdHub Compose, the bot uses `http://app:8080`.
-Set `NERDHUB_API_TOKEN` to the app's shared machine credential. The Discord bot token
-is a separate credential used only to connect to Discord.
+## Configuration
+
+Copy `.env.example` to `.env` for local development. Keep secrets out of source control.
+
+| Setting | Purpose |
+| --- | --- |
+| `DISCORD_BOT_TOKEN` | Required Discord bot token. |
+| `API_URL_INTERNAL` | Required API origin reachable from the bot, such as `http://app:8080` in Compose. All requests, including health checks, go here. |
+| `NERDHUB_API_TOKEN` | Shared machine credential matching the backend's `Auth__DiscordApiToken`. Required for protected API operations. Compose supplies it to both services. |
+| `NERDHUB_PUBLIC_URL` | Browser-facing NerdHub base URL, such as `https://hub.example.org`. Include any deployment path prefix. Omit `/api`, credentials, query parameters and fragments. |
+| `DISCORD_VERSION_PORT` | Optional port for the bot's version endpoint. |
+
+With `NERDHUB_PUBLIC_URL` set, the title of a `/randomgame` or `/getgame` result opens the NerdHub game page. Storefront links follow the game details. The same setting links `/bracket status` to the bracket and lets `/check-health` display the public `/api/Version/ready` URL. If omitted, game titles fall back to Steam when available, bracket links show a relative path, and health checks withhold the internal address.
+
+## Run and Register Commands
+
+Use Node.js 26 and npm. For local development, run `npm ci` followed by `npm run dev`. For a compiled deployment, supply the Discord application ID as the first argument. Supply the guild ID for server-only registration or omit it for global commands.
+
+```sh
+npm ci
+npm run build
+node dist/deploy-commands.js <client-id> [guild-id]
+npm start
+```
+
+Re-register in the same scope after command definitions change, including the new `/shortlist`, `/find-quote` and `/sharedgame` options. This also removes retired commands such as `/link-steam`. To build the Docker image, run `docker build -f Dockerfile.discordbot -t nerdhub-discord .`.
+
+Run `npm run typecheck`, `npm run lint` and `npm test` before shipping. Tests build the bot and simulate interactions, API calls, quote capture and command registration without logging in to Discord.
+
+Production builds are paired with the unified app by [NerdHub-Docker](https://github.com/TheNerdsHub/NerdHub-Docker#publishing-and-rollout). The release suite starts the compiled bot with `--smoke-test` to validate its command set, app readiness and matching version without connecting to Discord.

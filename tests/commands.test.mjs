@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
-import { ChannelType, Collection } from 'discord.js';
+import { ChannelType, Collection, MessageFlags, PermissionFlagsBits, PermissionsBitField } from 'discord.js';
 import { fail, mockApi, mockInteraction, run } from './support.mjs';
 
 const { createClient } = await import('../dist/client.js');
@@ -17,8 +17,8 @@ afterEach(() => mock.restoreAll());
 
 test('command registry serializes every definition and preserves permission and range rules', async () => {
   assert.deepEqual([...client.commands.keys()].sort(), [
-    'bracket', 'check-health', 'getgame', 'ping', 'quote-of-the-day', 'quote-status', 'random-quote',
-    'randomgame', 'set-quote-channel', 'sharedgame',
+    'bracket', 'check-health', 'find-quote', 'getgame', 'ping', 'quote-of-the-day', 'quote-status', 'random-quote',
+    'randomgame', 'set-quote-channel', 'sharedgame', 'shortlist',
   ]);
   for (const [name, command] of client.commands) {
     const data = command.data.toJSON();
@@ -28,7 +28,11 @@ test('command registry serializes every definition and preserves permission and 
   }
   assert.equal(get('quote-status').data.toJSON().default_member_permissions, '8');
   assert.equal(get('set-quote-channel').data.toJSON().default_member_permissions, '8');
-  const limit = get('sharedgame').data.toJSON().options.find(option => option.name === 'limit');
+  const options = get('sharedgame').data.toJSON().options;
+  for (const channel of ['channel', 'channel_a', 'channel_b', 'channel_c']) {
+    assert.deepEqual(options.find(option => option.name === channel).channel_types, [ChannelType.GuildVoice]);
+  }
+  const limit = options.find(option => option.name === 'limit');
   assert.deepEqual([limit.min_value, limit.max_value], [1, 25]);
 });
 
@@ -72,6 +76,21 @@ test('bracket winner scopes autocomplete and updates to ready matches in the cur
   const { embed } = await run(command, options, manager);
   assert.match(embed.description, /#2.*Blue won.*\n.*#3.*A vs Blue/);
   assert.match((await run(command, options, manager)).reply, /changed/);
+});
+
+test('a competitive bracket keeps result entry closed until the server locks picks', async () => {
+  const id = '0123456789abcdef01234567';
+  const manager = { guildId: '123456789012345678', memberPermissions: { has: flag => flag === 32n } };
+  const command = get('bracket');
+  mockApi(request => {
+    assert.equal(request.method, 'GET');
+    return Response.json({ name: 'Open', rounds: ['Final'], picksLocked: false, pickDeadline: '2030-01-01T12:00:00Z',
+      matches: [{ number: 1, round: 0, first: 'A', second: 'B', winner: null }] });
+  });
+  const status = await run(command, { subcommand: 'status', bracket: id }, manager);
+  assert.match(status.embed.description, /Picks close <t:/);
+  const result = await run(command, { subcommand: 'winner', bracket: id, match: 1, winner: 'A' }, manager);
+  assert.match(result.reply, /once picks close/);
 });
 
 test('bracket status shows the latest unfinished bracket to members and links to the browser URL', async () => {
@@ -191,10 +210,11 @@ test('getgame gives the App ID priority and returns a bounded embed with regiona
     return Response.json({ game: { ...lookup, shortDescription: 'a'.repeat(5000) }, ownerLabels: { first: 'Alice' } });
   });
   const { embed } = await run(get('getgame'), { appid: 42, name: 'ignored' });
-  assert.match(embed.url, /\/app\/42$/);
+  assert.equal(embed.url, 'https://hub.example.org/games/42');
+  assert.match(embed.fields.at(-1).value, /store\.steampowered\.com\/app\/42/);
   assert.ok(embed.description.length <= 4096);
   assert.deepEqual(embed.fields.slice(0, 4).map(field => field.value), ['¥1,480 (last known)', '42', 'Linux', 'Action']);
-  assert.match(embed.fields.at(-1).value, /Alice, Unknown User/);
+  assert.match(embed.fields.find(field => field.name.includes('Owned By')).value, /Alice, Unknown User/);
 });
 
 test('getgame truncates an owner list at the Discord embed field limit', async () => {
@@ -219,6 +239,9 @@ test('randomgame forwards filters and can display long Steam metadata', async ()
   assert.ok(embed.title.length <= 256);
   assert.ok(embed.description.length <= 4096);
   assert.match(embed.fields[0].value, /last known/);
+  assert.equal(embed.url, 'https://hub.example.org/games/42');
+  assert.equal(embed.fields.at(-1).name, 'Storefronts');
+  assert.match(embed.fields.at(-1).value, /store\.steampowered\.com\/app\/42/);
 });
 
 test('randomgame reports an empty result and a backend outage differently', async () => {
@@ -227,6 +250,11 @@ test('randomgame reports an empty result and a backend outage differently', asyn
   assert.match((await run(get('randomgame'))).reply, /No games found/);
   assert.match((await run(get('randomgame'))).reply, /error occurred/);
 });
+
+const readable = {
+  guild: { members: { me: { id: 'bot' } } },
+  permissionsFor: () => ({ has: () => true }),
+};
 
 function member(name, user = {}) {
   return { displayName: name, user: { username: name, bot: false, ...user } };
@@ -288,12 +316,44 @@ async function runVoiceSplit(fixture, options, choices) {
   return { calls, rejected };
 }
 
+test('sharedgame works with only the documented channel permissions and detects revoked Connect', async () => {
+  const { ViewChannel, MoveMembers, Connect } = PermissionFlagsBits;
+  const fixture = voiceSplitFixture(4);
+  const { source, a, b, moves } = fixture;
+  source.permissionsFor = () => new PermissionsBitField(ViewChannel);
+  const roster = await run(get('sharedgame'), { mode: 'teams', channel: source });
+  assert.equal(roster.calls.at(-1).type, 'followUp');
+  assert.equal(moves.length, 0);
+
+  source.permissionsFor = () => new PermissionsBitField([ViewChannel, MoveMembers]);
+  const permissions = entry => new PermissionsBitField(['organizer', 'bot'].includes(entry.id)
+    ? [ViewChannel, MoveMembers, Connect] : [ViewChannel, Connect]);
+  a.permissionsFor = b.permissionsFor = permissions;
+  const revoked = await runVoiceSplit(fixture, { mode: 'teams' }, [{
+    customId: 'sharedgame:move',
+    async deferUpdate() {
+      a.permissionsFor = entry => entry.id === 'bot' ? permissions(entry).remove(Connect) : permissions(entry);
+    },
+  }]);
+  assert.equal(moves.length, 0);
+  assert.ok(!revoked.calls.some(call => call.type === 'followUp'));
+  assert.match(revoked.calls.at(-1).value.content, /I need .*Connect/);
+
+  a.permissionsFor = permissions;
+  const success = await runVoiceSplit(fixture, { mode: 'teams' }, [{ customId: 'sharedgame:move' }]);
+  assert.equal(success.calls.at(-1).type, 'followUp');
+  assert.equal(moves.length, 4);
+});
+
 test('sharedgame moves only the shuffled team assigned to the other channel after confirmation', async () => {
   const fixture = voiceSplitFixture(8, { sourceIsA: true });
   const { calls, rejected } = await runVoiceSplit(fixture, { mode: 'teams' }, [{ customId: 'sharedgame:move' }]);
   const preview = calls.find(call => call.value?.components?.length).value.embeds[0].description;
   const assignedB = Array.from(preview.split('\n\n')[1].matchAll(/<@(\d+)>/g), match => match[1]);
   assert.equal(rejected.length, 1);
+  assert.equal(calls[0].value.flags, MessageFlags.Ephemeral);
+  assert.equal(calls.at(-1).type, 'followUp');
+  assert.equal(calls.at(-1).value.embeds[0].description, preview);
   assert.deepEqual(fixture.moves, assignedB.map(id => [id, fixture.b.id]));
   assert.equal(fixture.moves.length, 4);
   assert.match(calls.at(-1).value.content, /Moved 4.*Already in the assigned channel: 4/);
@@ -319,6 +379,10 @@ test('sharedgame leaves the roster in place when a move is canceled, permissions
   }]);
   assert.match(departed.calls.at(-1).value.content, /roster changed/);
   assert.deepEqual(stale.moves, []);
+  for (const { calls } of [cancel, denied, departed]) {
+    assert.equal(calls[0].value.flags, MessageFlags.Ephemeral);
+    assert.ok(!calls.some(call => call.type === 'followUp'));
+  }
 });
 
 test('sharedgame selects a game for A, fills it with owners, and splits the others between B and C', async () => {
@@ -338,7 +402,7 @@ test('sharedgame selects a game for A, fills it with owners, and splits the othe
 });
 
 test('sharedgame uses the current voice channel, removes bots and spectators, and names buyers', async () => {
-  const voice = { type: ChannelType.GuildVoice, name: 'Lounge', members: new Map([
+  const voice = { ...readable, type: ChannelType.GuildVoice, name: 'Lounge', members: new Map([
     ['1', member('Alice')], ['2', member('Bob')],
     ['4', member('Excluded display', { globalName: 'Someone to Skip' })], ['5', member('Bot', { bot: true })],
   ]) };
@@ -352,13 +416,15 @@ test('sharedgame uses the current voice channel, removes bots and spectators, an
       users: [{ discordId: '1', steamId: 'steam1' }, { discordId: '2', steamId: 'steam2' }],
       unresolved: [], partySize: 2, total: 5 });
   });
-  const { calls, embed } = await run(get('sharedgame'), { blacklist: ' , SKIP ', limit: 1 }, { member: { voice: { channel: voice } } });
-  assert.equal(calls.some(call => call.type === 'followUp'), false);
+  const { calls, embed } = await run(get('sharedgame'), { blacklist: ' , SKIP ', limit: 1, max_buyers: 2 }, { member: { voice: { channel: voice } } });
+  assert.deepEqual(calls.map(call => call.type), ['defer', 'edit', 'followUp']);
+  assert.equal(calls[0].value.flags, MessageFlags.Ephemeral);
+  assert.equal(calls.at(-1).value.flags, undefined);
   assert.match(embed.title, /Lounge/);
   assert.match(embed.description, /Excluded display/);
   assert.match(embed.description, /Moonbase.*93\/100.*\$4\.99 \(50% off\).*Needs a copy: Bob/);
   assert.match(embed.footer.text, /Showing 1 of 5/);
-  assert.match(embed.fields[0].value, /first 1 games/);
+  assert.match(embed.fields[0].value, /first 1 game\./);
 });
 
 test('sharedgame handles manual input, no voice or users, ambiguous accounts, no common games, and server errors', async () => {
@@ -377,11 +443,11 @@ test('sharedgame handles manual input, no voice or users, ambiguous accounts, no
   const options = { users: ' Alice, , Bob ', max_buyers: 0 };
   assert.match((await run(get('sharedgame'), options)).reply, /Unlinked or ambiguous: Alice, Bob/);
   assert.match((await run(get('sharedgame'), options)).reply, /No shared games.*group of 2/);
-  assert.match((await run(get('sharedgame'), options)).reply, /error occurred/);
+  assert.match((await run(get('sharedgame'), options)).reply.content, /error occurred/);
 });
 
 test('sharedgame shows a single-copy host and counts guests without Steam accounts', async () => {
-  const voice = { type: ChannelType.GuildVoice, name: 'Lounge', members: new Map(
+  const voice = { ...readable, type: ChannelType.GuildVoice, name: 'Lounge', members: new Map(
     Array.from({ length: 9 }, (_, index) => [String(index + 1), member(`Player ${index + 1}`)]),
   ) };
   mockApi(async request => {
@@ -393,10 +459,12 @@ test('sharedgame shows a single-copy host and counts guests without Steam accoun
     });
   });
   const { embed, calls } = await run(get('sharedgame'), { channel: voice, max_buyers: 0 });
-  assert.match(embed.description, /games for 9 players/);
+  assert.match(embed.description, /1 game for 9 players/);
   assert.match(embed.description, /One copy is enough\. Host: Player 1.*3–10 players/);
   assert.doesNotMatch(embed.description, /Needs a copy/);
-  assert.match(calls.find(call => call.type === 'followUp').value.content, /Player 9.*count toward the party size/);
+  assert.match(calls.find(call => call.type === 'edit').value.content, /Player 9.*count toward the party size/);
+  assert.equal(calls.at(-1).type, 'followUp');
+  assert.equal(calls.at(-1).value.content, undefined);
 });
 
 test('sharedgame shows free-to-claim games for a subgroup without linked owners or a purchase budget', async () => {
@@ -411,12 +479,14 @@ test('sharedgame shows free-to-claim games for a subgroup without linked owners 
   });
   const { embed } = await run(get('sharedgame'), { users: 'Alice, Bob, Chris', party_size: 2, max_buyers: 0 });
   assert.match(embed.description, /Counter-Strike 2.*Free to claim.*2–5 players/);
+  assert.match(embed.description, /3 unlinked guests/);
+  assert.doesNotMatch(embed.description, /Alice|Bob|Chris/);
   assert.doesNotMatch(embed.description, /Host:|Owners:|Needs a copy|copies needed/);
 });
 
 test('sharedgame looks for a smaller group within the roster and labels mods only when needed', async () => {
   const members = Array.from({ length: 8 }, (_, index) => [String(index + 1), member(`Player ${index + 1}`)]);
-  const voice = { type: ChannelType.GuildVoice, name: 'Lounge', members: new Map(members) };
+  const voice = { ...readable, type: ChannelType.GuildVoice, name: 'Lounge', members: new Map(members) };
   const users = members.map(([id]) => ({ steamId: id, discordId: id }));
   const fetch = mockApi(async request => {
     const body = await request.json();
@@ -448,7 +518,7 @@ test('sharedgame team mode uses only players in voice, balances both rosters, an
   const fetch = mockApi(() => { throw new Error('Team shuffling needs no Steam accounts'); });
   for (const [playerCount, team1Size, expected] of [[8, undefined, [4, 4]], [7, undefined, [4, 3]], [8, 5, [5, 3]]]) {
     const players = Array.from({ length: playerCount }, (_, index) => [String(index + 1), member(`Player ${index + 1}`)]);
-    const voice = { type: ChannelType.GuildVoice, name: 'Lounge', members: new Map([
+    const voice = { ...readable, type: ChannelType.GuildVoice, name: 'Lounge', members: new Map([
       ...players, ['90', member('Spectator')], ['91', member('Bot', { bot: true })],
     ]) };
     const { embed } = await run(get('sharedgame'), { mode: 'teams', channel: voice, blacklist: 'spectator', team1_size: team1Size });
@@ -460,7 +530,7 @@ test('sharedgame team mode uses only players in voice, balances both rosters, an
 });
 
 test('sharedgame team mode validates the override against the filtered roster', async () => {
-  const voice = { type: ChannelType.GuildVoice, name: 'Lounge', members: new Map([
+  const voice = { ...readable, type: ChannelType.GuildVoice, name: 'Lounge', members: new Map([
     ['1', member('Alice')], ['2', member('Bob')], ['3', member('Spectator')],
   ]) };
   const options = { mode: 'teams', channel: voice, blacklist: 'spectator' };
@@ -472,7 +542,7 @@ for (const [name, suffix] of [['random-quote', 'random'], ['quote-of-the-day', '
   test(`${name} preserves speaker lines without extra quotation marks`, async () => {
     const quoteText = 'Scout: "Ready?"\nMage: "Always."';
     mockApi(() => Response.json({ quoteText, quotedPersons: ['Scout', 'Mage'], submitter: 'Test', timestamp: '2026-01-01' }));
-    assert.equal((await run(get(name))).embed.description, quoteText);
+    assert.equal((await run(get(name), {}, { guild: { id: '100' } })).embed.description, quoteText);
   });
 
   test(`${name} reports empty and failed archives and displays long quotes with missing attribution`, async () => {
@@ -480,12 +550,13 @@ for (const [name, suffix] of [['random-quote', 'random'], ['quote-of-the-day', '
       quoteText: 'Q'.repeat(5000), quotedPersons: [], submitter: '', timestamp: '2024-03-01T00:00:00Z',
     })];
     mockApi(request => {
+      assert.equal(new URL(request.url).searchParams.get('guildId'), '100');
       assert.equal(new URL(request.url).pathname, `/api/Quotes/${suffix}`);
       return outcomes.shift();
     });
-    assert.match((await run(get(name))).reply, /No quotes/);
-    assert.match((await run(get(name))).reply, /error occurred/);
-    const { embed } = await run(get(name));
+    assert.match((await run(get(name), {}, { guild: { id: '100' } })).reply, /No quotes/);
+    assert.match((await run(get(name), {}, { guild: { id: '100' } })).reply, /error occurred/);
+    const { embed } = await run(get(name), {}, { guild: { id: '100' } });
     assert.ok(embed, 'a valid archive record with optional display fields should still produce an embed');
     assert.ok(embed.description.length <= 4096);
     assert.ok(embed.fields.every(field => field.value));
@@ -496,9 +567,9 @@ test('quote status distinguishes missing settings, deleted channels and service 
   const guild = { id: '100', channels: { cache: new Collection() } };
   const outcomes = [fail(404), Response.json({ categoryId: '20', categoryName: '#gone', updatedAt: '2024-01-01' }), fail(503)];
   mockApi(() => outcomes.shift());
-  assert.match((await run(get('quote-status'), {}, { guild })).embed.description, /No Configuration/);
-  assert.match((await run(get('quote-status'), {}, { guild })).embed.description, /Channel Not Found/);
-  assert.match((await run(get('quote-status'), {}, { guild })).embed.description, /Failed to check/);
+  assert.match((await run(get('quote-status'), {}, { guild, memberPermissions: { has: flag => flag === 8n } })).embed.description, /No Configuration/);
+  assert.match((await run(get('quote-status'), {}, { guild, memberPermissions: { has: flag => flag === 8n } })).embed.description, /Channel Not Found/);
+  assert.match((await run(get('quote-status'), {}, { guild, memberPermissions: { has: flag => flag === 8n } })).embed.description, /Failed to check/);
 });
 
 test('set-quote-channel validates channel type and lists only text children for category monitoring', async () => {
@@ -511,10 +582,10 @@ test('set-quote-channel validates channel type and lists only text children for 
     return Response.json({});
   });
   assert.equal((await run(get('set-quote-channel'), { channel: category })).calls.length, 0);
-  assert.match((await run(get('set-quote-channel'), { channel: { type: ChannelType.GuildVoice } }, { guild })).reply,
+  assert.match((await run(get('set-quote-channel'), { channel: { type: ChannelType.GuildVoice } }, { guild, memberPermissions: { has: flag => flag === 8n } })).reply,
     /select either a text channel or a category/);
   assert.equal(fetch.mock.callCount(), 0);
-  const { embed } = await run(get('set-quote-channel'), { channel: category }, { guild });
+  const { embed } = await run(get('set-quote-channel'), { channel: category }, { guild, memberPermissions: { has: flag => flag === 8n } });
   assert.match(embed.title, /Category Set/);
   assert.match(embed.description, /#quotes/);
   assert.doesNotMatch(embed.description, /voice chat/);
@@ -533,8 +604,189 @@ test('ping stays local and health differentiates a ready API, Mongo outage, and 
   });
   assert.equal((await run(get('ping'))).reply, 'Pong!');
   assert.equal(fetch.mock.callCount(), 0);
-  assert.match((await run(get('check-health'))).embed.title, /Healthy/);
+  const healthy = (await run(get('check-health'))).embed;
+  assert.match(healthy.title, /Healthy/);
+  assert.equal(healthy.fields[0].value, 'https://hub.example.org/api/Version/ready');
+  assert.doesNotMatch(JSON.stringify(healthy), /nerdhub.invalid/);
   assert.match((await run(get('check-health'))).reply, /MongoDB is unavailable/);
   assert.match((await run(get('check-health'))).embed.fields.find(field => field.name.includes('Error')).value, /403/);
   assert.match((await run(get('check-health'))).embed.fields.find(field => field.name.includes('Error')).value, /Connection timeout/);
+});
+
+test('game embeds keep public base paths, bound storefront links, and omit unsafe or duplicate links', async t => {
+  const { env } = await import('../dist/config.js');
+  const original = env.NERDHUB_PUBLIC_URL;
+  t.after(() => { env.NERDHUB_PUBLIC_URL = original; });
+  env.NERDHUB_PUBLIC_URL = 'https://hub.example.org/club///';
+  const game = {
+    ...lookup,
+    shortDescription: 'd'.repeat(5000),
+    headerImage: '/api/Games/by-id/123/cover',
+    storefronts: [
+      { name: 'Steam', url: 'https://example.org/duplicate', priority: 0 },
+      { name: 'GOG', url: 'https://www.gog.com/game/moonbase', priority: 2 },
+      { name: 'Broken', url: 'javascript:alert(1)', priority: 3 },
+      { name: 'Bad credentials', url: 'https://private:secret@example.org/', priority: 4 },
+      { name: 'Unknown', url: null, priority: 5 },
+    ],
+    usPrices: { offers: [
+      { store: { name: 'Epic', url: 'https://store.epicgames.com/moonbase', priority: 1 } },
+      { store: { name: 'Expired', url: 'https://example.org/old', priority: 9 }, expiry: '2022-01-01T00:00:00Z' },
+      ...Array.from({ length: 50 }, (_, i) => ({ store: { name: 'Store ' + i, url: 'https://example.org/game/' + i, priority: 10 } })),
+    ] },
+  };
+  mockApi(() => Response.json({ game, ownerLabels: {} }));
+  for (const name of ['randomgame', 'getgame']) {
+    const { embed } = await run(get(name), { appid: 42 });
+    assert.equal(embed.url, 'https://hub.example.org/club/games/42');
+    assert.equal(embed.image.url, 'https://hub.example.org/club/api/Games/by-id/123/cover');
+    const links = embed.fields.at(-1).value;
+    assert.match(links, /Steam.*Epic.*GOG/);
+    assert.doesNotMatch(links, /duplicate|Broken|private|Unknown|Expired|javascript/);
+    assert.ok(links.length <= 1024 && links.endsWith(')'));
+    assert.ok(embed.fields.reduce((sum, f) => sum + f.name.length + f.value.length,
+      embed.title.length + embed.description.length + embed.footer.text.length) <= 6000);
+  }
+});
+
+test('game and readiness fallback never expose the internal service URL or raw connection errors', async t => {
+  const { env } = await import('../dist/config.js');
+  const original = env.NERDHUB_PUBLIC_URL;
+  t.after(() => { env.NERDHUB_PUBLIC_URL = original; });
+  env.NERDHUB_PUBLIC_URL = '';
+  mockApi(request => {
+    if (request.url.endsWith('/ready')) throw new Error('connection failed to https://nerdhub.invalid/private');
+    return Response.json({ game: lookup, ownerLabels: {} });
+  });
+  assert.equal((await run(get('randomgame'))).embed.url, 'https://store.steampowered.com/app/42');
+  const { embed } = await run(get('check-health'));
+  assert.match(embed.title, /Unhealthy/);
+  assert.equal(embed.fields[0].value, 'Not configured');
+  assert.doesNotMatch(JSON.stringify(embed), /nerdhub.invalid|private|API_URL_INTERNAL/);
+});
+
+test('sharedgame validation, no results, and backend failures stay ephemeral', async () => {
+  const outcomes = [
+    Response.json({ games: [], users: [], unresolved: ['A', 'B'], partySize: 2, total: 0 }),
+    Response.json({ games: [], users: [{ steamId: '42' }], unresolved: ['B'], partySize: 2, total: 0 }),
+    fail(503),
+  ];
+  const fetch = mockApi(() => outcomes.shift());
+  for (const input of [{}, { users: 'A' }, { users: 'A,B' }, { users: 'A,B' }, { users: 'A,B' }]) {
+    const { calls } = await run(get('sharedgame'), input);
+    assert.equal(calls[0].value.flags, MessageFlags.Ephemeral);
+    assert.deepEqual(calls.map(call => call.type), ['defer', 'edit']);
+  }
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
+test('sharedgame keeps a denied source, timeout and partial voice move private', async () => {
+  const hidden = voiceSplitFixture(4);
+  hidden.source.permissionsFor = member => ({ has: () => member.id !== 'bot' });
+  const denied = await runVoiceSplit(hidden, { mode: 'teams' }, []);
+  assert.match(denied.calls.at(-1).value, /I need View Channel/);
+
+  const timeout = await runVoiceSplit(voiceSplitFixture(4), { mode: 'teams' }, []);
+  assert.match(timeout.calls.at(-1).value.content, /expired/);
+
+  const partial = voiceSplitFixture(4);
+  partial.source.members.get('1').voice.setChannel = async () => { throw new Error('Refused'); };
+  const failed = await runVoiceSplit(partial, { mode: 'teams' }, [{ customId: 'sharedgame:move' }]);
+  assert.match(failed.calls.at(-1).value.content, /Moved 3.*Couldn’t move 1/);
+  for (const { calls } of [denied, timeout, failed]) {
+    assert.equal(calls[0].value.flags, MessageFlags.Ephemeral);
+    assert.ok(!calls.some(call => call.type === 'followUp'));
+  }
+});
+
+test('sharedgame publishes one public result after resolving its private defer and removes the placeholder', async () => {
+  const source = voiceSplitFixture(4).source;
+  const { calls, interaction } = mockInteraction({ channel: source, mode: 'teams', blacklist: 'Spectator' });
+  await get('sharedgame').execute(interaction);
+  assert.deepEqual(calls.map(call => call.type), ['defer', 'edit', 'followUp']);
+  assert.equal(calls[0].value.flags, MessageFlags.Ephemeral);
+  assert.equal(calls.at(-1).value.flags, undefined);
+  assert.deepEqual(calls.at(-1).value.allowedMentions, { parse: [] });
+  assert.equal(interaction.deleted, true);
+});
+
+test('sharedgame keeps the result private when Discord rejects the public follow-up', async () => {
+  const source = voiceSplitFixture(4).source;
+  const post = mock.fn(async () => { throw new Error('Discord refused the public message'); });
+  const { calls, interaction } = mockInteraction({ channel: source, mode: 'teams' }, { followUp: post });
+  await get('sharedgame').execute(interaction);
+  assert.equal(post.mock.callCount(), 1);
+  assert.equal(calls[0].value.flags, MessageFlags.Ephemeral);
+  assert.deepEqual(calls.map(call => call.type), ['defer', 'edit', 'edit']);
+  assert.match(calls.at(-1).value.content, /Could not post/);
+  assert.equal(calls.at(-1).value.embeds.length, 1);
+  assert.ok(!interaction.deleted);
+});
+
+test('mod-only recommendations use the API mode, keep the purchase default at zero and label setup', async () => {
+  mockApi(async request => {
+    assert.deepEqual(await request.json(), {
+      participants: ['Alice', 'Bob'], discordIds: false, limit: 10, maxBuyers: 0,
+      mods: 'only', allowUnknown: true, store: 'Steam',
+    });
+    return Response.json({
+      games: [{
+        name: 'Solo Orbit', buyersNeeded: 0, ownerSteamIds: ['1', '2'], compatibilityUnknown: true,
+        mode: { minPlayers: 2, maxPlayers: 2, connection: 'online', stores: ['Steam', 'GOG'],
+          mod: { minPlayers: 2, maxPlayers: 2, name: 'Twins', version: '2.3', allPlayers: true, setupUrl: 'https://example.test/setup' } },
+      }],
+      users: [{ steamId: '1', username: 'Alice' }, { steamId: '2', username: 'Bob' }], unresolved: [], partySize: 2, total: 1,
+    });
+  });
+  const { embed } = await run(get('sharedgame'), { users: 'Alice,Bob', mods: 'only', compatibility: 'unknown', store: 'Steam' });
+  assert.match(embed.description, /No purchase needed.*Mod required for all players.*Twins 2.3/);
+  assert.match(embed.description, /https:\/\/example.test\/setup.*Cross-play unverified/);
+});
+
+test('shortlists default to private, require an explicit channel option and omit unsafe setup URLs', async () => {
+  const extra = { guild: { id: '501' } };
+  mockApi(request => {
+    assert.equal(new URL(request.url).pathname, '/api/party/shortlists');
+    return Response.json({ players: 3, items: [{ name: 'Tripod', gameId: 'x', note: 'Host installs', setupUrl: 'javascript:bad' }] });
+  });
+  const preview = await run(get('shortlist'), {}, extra);
+  assert.equal(preview.calls[0].value.flags, MessageFlags.Ephemeral);
+  assert.match(preview.embed.fields[0].value, /Host installs/);
+  assert.doesNotMatch(preview.embed.fields[0].value, /javascript|Setup/);
+  const published = await run(get('shortlist'), { visibility: 'channel' }, extra);
+  assert.deepEqual(published.calls[0].value, {});
+  assert.deepEqual(published.reply.allowedMentions.parse, []);
+});
+
+test('private quote discovery requests and presents only the invoking guild', async () => {
+  const row = { id: 'a', quotedPersons: ['Alex'], guildId: '123', messageId: '99', channelId: '88', quoteText: 'Here' };
+  mockApi(request => {
+    const url = new URL(request.url);
+    assert.equal(url.pathname, '/api/Quotes/page');
+    assert.equal(url.searchParams.get('guildId'), '123');
+    assert.equal(url.searchParams.get('search'), 'Alex & Sam');
+    return Response.json({ items: [row, { ...row, guildId: '456', quoteText: 'Elsewhere' }], total: 2 });
+  });
+  const result = await run(get('find-quote'), { search: 'Alex & Sam' }, { guild: { id: '123' } });
+  assert.equal(result.calls[0].value.flags, MessageFlags.Ephemeral);
+  assert.equal(result.embed.fields.length, 1);
+  assert.match(result.embed.fields[0].value, /channels\/123\/88\/99/);
+  assert.doesNotMatch(JSON.stringify(result.embed), /Elsewhere/);
+  assert.ok(result.embed.fields[0].value.includes("quotes?quote=a"));
+});
+
+test('unverified shared games warn about unknown modes without inventing capacity', async () => {
+  mockApi(async request => {
+    const body = await request.json();
+    assert.equal(body.includeUnverified, true);
+    return Response.json({
+      games: [{ name: 'Night Shift', mode: { unverified: true, stores: ['Steam'] } }],
+      users: [{ steamId: '1', username: 'Alice' }, { steamId: '2', username: 'Bob' }],
+      unresolved: [], partySize: 2, total: 1,
+    });
+  });
+  const { embed } = await run(get('sharedgame'), { users: 'Alice,Bob', unverified: 'include' });
+  assert.match(embed.description, /Unverified games/);
+  assert.match(embed.description, /Night Shift.*Check multiplayer and group size/);
+  assert.doesNotMatch(embed.description, /null|undefined|No purchase needed/);
 });

@@ -3,8 +3,7 @@ import {
   MessageFlags, PermissionFlagsBits, SlashCommandBuilder,
 } from 'discord.js';
 import type { AutocompleteInteraction, ChatInputCommandInteraction } from 'discord.js';
-import { env } from '../../config.js';
-import { apiFetch } from '../../lib/api.js';
+import { apiFetch, publicUrl } from '../../lib/api.js';
 import { logger } from '../../utils/logger.js';
 import type { Command } from '../../types.js';
 
@@ -30,6 +29,8 @@ interface Bracket {
   rounds: string[];
   revision: number;
   matches: Match[];
+  pickDeadline?: string | null;
+  picksLocked?: boolean;
 }
 
 function canUse(interaction: AutocompleteInteraction | ChatInputCommandInteraction) {
@@ -76,6 +77,13 @@ function statusReply(id: string, bracket: Bracket) {
   const embed = new EmbedBuilder().setTitle(bracket.name).setColor(0x9cecbd)
     .setDescription(champion ? `${progress}\n**Champion** · ${label(champion)}` : `${progress} · ${matches.filter(ready).length} ready`);
 
+  if (bracket.pickDeadline) {
+    const deadline = Math.floor(Date.parse(bracket.pickDeadline) / 1000);
+    if (Number.isFinite(deadline)) {
+      embed.setDescription(`${embed.data.description}\nPicks ${bracket.picksLocked ? 'closed' : 'close'} <t:${deadline}:f>`);
+    }
+  }
+
   // Keep every round visible, reserving space for headings, progress and the footer.
   const limit = Math.min(1024, Math.floor(4800 / rounds.length));
   for (const [index, round] of rounds.entries()) {
@@ -99,10 +107,10 @@ function statusReply(id: string, bracket: Bracket) {
 
   const path = `/brackets/${id}`;
   const components: ActionRowBuilder<ButtonBuilder>[] = [];
-  if (env.NERDHUB_PUBLIC_URL) {
-    const url = env.NERDHUB_PUBLIC_URL.replace(/\/+$/, '') + path;
+  const url = publicUrl(path);
+  if (url) {
     embed.setURL(url);
-    const link = new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('View full bracket in NerdHub').setURL(url);
+    const link = new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel('View Full Bracket in NerdHub').setURL(url);
     components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(link));
   } else {
     embed.setFooter({ text: `NerdHub · ${path}` });
@@ -116,7 +124,7 @@ async function showStatus(interaction: ChatInputCommandInteraction, guildId: str
     const brackets = await listBrackets(guildId);
     const current = brackets.find(b => !b.champion) ?? brackets[0];
     if (!current) {
-      await interaction.editReply('No brackets are linked to this server. Add the server ID when creating a bracket in NerdHub.');
+      await interaction.editReply('No brackets are linked to this server. Select Enable Discord commands when creating a bracket in NerdHub.');
       return;
     }
     id = current.id;
@@ -157,7 +165,7 @@ const command: Command = {
         .slice(0, 25).map(b => ({ name: `${b.name} · ${b.id.slice(-6)}`, value: b.id })));
     }
     const bracket = await getBracket(interaction.options.getString('bracket') ?? '', interaction.guildId, AbortSignal.timeout(2200));
-    if (!bracket) return interaction.respond([]);
+    if (!bracket || bracket.pickDeadline && !bracket.picksLocked) return interaction.respond([]);
     const matches = bracket.matches.filter(ready);
     if (focused.name === 'match') {
       return interaction.respond(matches
@@ -192,6 +200,10 @@ const command: Command = {
     const bracket = await getBracket(id, interaction.guildId);
     if (!bracket) {
       await interaction.editReply('Choose a bracket linked to this Discord server in NerdHub.');
+      return;
+    }
+    if (bracket.pickDeadline && !bracket.picksLocked) {
+      await interaction.editReply('Results can be entered once picks close.');
       return;
     }
     const match = bracket.matches.find(m => m.number === number);

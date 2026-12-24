@@ -1,5 +1,8 @@
-import { gamePrice, type GamePrice } from '../../lib/game-price.js';
+import { sharedRoster } from '../../lib/shared-roster.js';
+import { sharedResults } from '../../lib/shared-results.js';
+import { pickGameGroup, modeNote, type SharedResponse } from '../../lib/party.js';
 import { apiFetch } from '../../lib/api.js';
+import { publishSharedResult } from '../../lib/shared-reply.js';
 import {
   ActionRowBuilder,
   SlashCommandBuilder,
@@ -9,7 +12,7 @@ import {
   StringSelectMenuBuilder,
   userMention,
 } from 'discord.js';
-import type { ChatInputCommandInteraction, VoiceChannel, GuildMember } from 'discord.js';
+import type { ChatInputCommandInteraction } from 'discord.js';
 import type { Command } from '../../types.js';
 import { logger } from '../../utils/logger.js';
 import {
@@ -20,83 +23,6 @@ import {
   splitRemainingPlayers,
 } from '../../lib/voice-split.js';
 
-interface UserMapping {
-  steamId: string;
-  discordId: string;
-  username: string;
-  nickname?: string;
-}
-
-interface SharedGame extends GamePrice {
-  name: string;
-  metacritic?: { score?: number } | null;
-  priceOverview?: (NonNullable<GamePrice['priceOverview']> & { discountPercent?: number }) | null;
-  partyPlay?: { minPlayers: number; maxPlayers: number; mod?: { maxPlayers: number; allPlayers: boolean } };
-  freeToClaim?: boolean;
-  hostSteamId?: string | null;
-  ownerSteamIds?: string[];
-  buyersNeeded?: number;
-  missingSteamIds?: string[];
-}
-
-function applyBlacklist(
-  members: Map<string, GuildMember>,
-  blacklistString: string,
-): { filteredMembers: Map<string, GuildMember>; blacklistedUsers: string[] } {
-  const blacklistEntries = blacklistString
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter((e) => e.length > 0);
-
-  const filteredMembers = new Map<string, GuildMember>();
-  const blacklistedUsers: string[] = [];
-
-  for (const [memberId, member] of members) {
-    const displayName = member.displayName.toLowerCase();
-    const username = member.user.username.toLowerCase();
-    const globalName = member.user.globalName?.toLowerCase() ?? '';
-
-    const isBlacklisted = blacklistEntries.some(
-      (entry) => displayName.includes(entry) || username.includes(entry) || globalName.includes(entry),
-    );
-
-    if (isBlacklisted) {
-      blacklistedUsers.push(member.displayName);
-    } else {
-      filteredMembers.set(memberId, member);
-    }
-  }
-
-  return { filteredMembers, blacklistedUsers };
-}
-
-function pickGameGroup(game: SharedGame, participants: string[], size: number, users: UserMapping[]) {
-  const players = [...participants];
-  shufflePlayers(players);
-  if (game.freeToClaim) return { players: players.slice(0, size) };
-
-  const host = users.find((user) => user.steamId === game.hostSteamId)?.discordId;
-  if (game.hostSteamId) {
-    if (!host || !players.includes(host)) return null;
-    return {
-      players: [host, ...players.filter((id) => id !== host).slice(0, size - 1)],
-      note: `Host: ${userMention(host)}`,
-    };
-  }
-
-  const owners = new Set(game.ownerSteamIds);
-  const accounts = new Map(users.map(({ discordId, steamId }) => [discordId, steamId]));
-  const group = players.filter((id) => owners.has(accounts.get(id) ?? '')).slice(0, size);
-  const missing = size - group.length;
-  if (missing > (game.buyersNeeded ?? 0)) return null;
-  const buyers = players.filter((id) => accounts.has(id) && !group.includes(id)).slice(0, missing);
-  if (buyers.length < missing) return null;
-  return {
-    players: [...group, ...buyers],
-    note: buyers.length ? `Needs a copy: ${buyers.map(userMention).join(', ')}` : undefined,
-  };
-}
-
 const command: Command = {
   data: new SlashCommandBuilder()
     .setName('sharedgame')
@@ -105,6 +31,7 @@ const command: Command = {
       option
         .setName('channel')
         .setDescription('The voice channel to check (defaults to your current voice channel)')
+        .addChannelTypes(ChannelType.GuildVoice)
         .setRequired(false),
     )
     .addIntegerOption((option) =>
@@ -130,15 +57,41 @@ const command: Command = {
     .addIntegerOption((option) =>
       option
         .setName('max_buyers')
-        .setDescription('How many players can need to buy an on-sale game (default: 2)')
+        .setDescription('How many players can need to buy an on-sale game (default: 0)')
         .setMinValue(0)
         .setMaxValue(2),
     )
     .addStringOption((option) =>
       option
+        .setName('mods')
+        .setDescription('Which multiplayer modes should be included?')
+        .addChoices(
+          { name: 'Include mods', value: 'include' },
+          { name: 'No mods', value: 'off' },
+          { name: 'Mods only', value: 'only' },
+        ),
+    )
+    .addStringOption((option) =>
+      option.setName('unverified').setDescription('Include shared games with unknown multiplayer support (use with Include mods)')
+        .addChoices({ name: 'Include unverified games', value: 'include' }),
+    )
+    .addStringOption((option) =>
+      option
+        .setName('compatibility')
+        .setDescription('Whether to include unverified cross-store combinations')
+        .addChoices({ name: 'Confirmed only', value: 'confirmed' }, { name: 'Include unverified', value: 'unknown' }),
+    )
+    .addStringOption((option) =>
+      option
+        .setName('store')
+        .setDescription('Limit results to a compatible store or platform, such as Steam or GOG')
+        .setMaxLength(80),
+    )
+    .addStringOption((option) =>
+      option
         .setName('mode')
         .setDescription('Find games or shuffle the voice channel into two teams')
-        .addChoices({ name: 'Find games', value: 'games' }, { name: 'Shuffle teams', value: 'teams' }),
+        .addChoices({ name: 'Find Games', value: 'games' }, { name: 'Shuffle Teams', value: 'teams' }),
     )
     .addIntegerOption((option) =>
       option
@@ -173,100 +126,16 @@ const command: Command = {
     ),
 
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
-    await interaction.deferReply();
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
 
-    const specifiedChannel = interaction.options.getChannel('channel');
-    const limit = interaction.options.getInteger('limit') ?? 10;
-    const blacklistString = interaction.options.getString('blacklist');
-    const usersString = interaction.options.getString('users');
     const teams = interaction.options.getString('mode') === 'teams';
-    const team1Size = interaction.options.getInteger('team1_size');
-    const requestedSize = interaction.options.getInteger('party_size');
-    const maxBuyers = interaction.options.getInteger('max_buyers') ?? 2;
-
     try {
-      const channelA = interaction.options.getChannel('channel_a');
-      const channelB = interaction.options.getChannel('channel_b');
-      const channelC = interaction.options.getChannel('channel_c');
-      let destinations: VoiceChannel[] = [];
-      if (channelA || channelB || channelC) {
-        if (!channelA || !channelB || (teams && channelC)) {
-          await interaction.editReply(
-            teams
-              ? 'Choose destinations in both `channel_a` and `channel_b` for the two teams.'
-              : 'Choose at least `channel_a` and `channel_b` to split the group into voice channels.',
-          );
-          return;
-        }
-        if (usersString || (!teams && requestedSize === null)) {
-          await interaction.editReply(
-            'Voice moves use a voice-channel roster. In Find games mode, set a smaller `party_size`.',
-          );
-          return;
-        }
-        const ids = channelC ? [channelA.id, channelB.id, channelC.id] : [channelA.id, channelB.id];
-        const selected = ids.map((id) => interaction.guild?.channels.cache.get(id));
-        if (new Set(ids).size !== ids.length || selected.some((channel) => channel?.type !== ChannelType.GuildVoice)) {
-          await interaction.editReply('Choose distinct voice channels from this server.');
-          return;
-        }
-        destinations = selected as VoiceChannel[];
-      }
-
-      if (teams && usersString) {
-        await interaction.editReply('Team mode uses a voice channel. Use `blacklist` to exclude spectators.');
+      const roster = sharedRoster(interaction, teams);
+      if ('error' in roster) {
+        await interaction.editReply(roster.error);
         return;
       }
-      if (!teams && team1Size !== null) {
-        await interaction.editReply('Select Shuffle teams for `mode` to set `team1_size`.');
-        return;
-      }
-      if (teams && requestedSize !== null) {
-        await interaction.editReply('Use `party_size` in Find games mode, or `team1_size` to change the team split.');
-        return;
-      }
-
-      const displayNames = new Map<string, string>();
-      let participants: string[];
-      let voiceSource: VoiceChannel | undefined;
-      let searchContext = 'Manual Selection';
-      let blacklistedUsers: string[] = [];
-      if (usersString) {
-        participants = usersString
-          .split(',')
-          .map((value) => value.trim())
-          .filter(Boolean);
-      } else {
-        const member = interaction.member;
-        const voice = specifiedChannel ?? (member && 'voice' in member ? member.voice.channel : null);
-        if (voice?.type !== ChannelType.GuildVoice) {
-          await interaction.editReply(
-            teams
-              ? 'Select a voice channel or join one to shuffle teams.'
-              : 'Select a voice channel, join one, or supply a list of users.',
-          );
-          return;
-        }
-        voiceSource = voice as VoiceChannel;
-        let members = new Map<string, GuildMember>([...voiceSource.members].filter(([, entry]) => !entry.user.bot));
-        if (blacklistString) {
-          const excluded = applyBlacklist(members, blacklistString);
-          members = excluded.filteredMembers;
-          blacklistedUsers = excluded.blacklistedUsers;
-        }
-        for (const [id, entry] of members) displayNames.set(id, entry.displayName);
-        participants = [...members.keys()];
-        searchContext = voice.name ?? 'Voice Channel';
-      }
-      if (participants.length < 2) {
-        await interaction.editReply(
-          teams
-            ? 'At least two players are needed to shuffle teams.'
-            : 'Select at least two people to find shared games.',
-        );
-        return;
-      }
-
+      const { participants, destinations, voiceSource, searchContext, team1Size, requestedSize } = roster;
       if (teams) {
         const size = team1Size ?? Math.ceil(participants.length / 2);
         if (size < 1 || size >= participants.length) {
@@ -301,28 +170,32 @@ const command: Command = {
           .setTitle(`Teams in ${searchContext}`)
           .setDescription(description)
           .setColor(0x00ff00);
-        await interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
+        await publishSharedResult(interaction, embed);
         return;
       }
 
-      if (requestedSize !== null && requestedSize > participants.length) {
-        await interaction.editReply(
-          `Only ${participants.length} players were selected. Choose a smaller \`party_size\`.`,
-        );
+      const limit = interaction.options.getInteger('limit') ?? 10;
+      const maxBuyers = interaction.options.getInteger('max_buyers') ?? 0;
+      const mods = interaction.options.getString('mods');
+      const includeUnverified = interaction.options.getString('unverified') === 'include';
+      if (includeUnverified && mods && mods !== 'include') {
+        await interaction.editReply('Use Include mods when searching unverified games.');
         return;
       }
-      if (destinations.length > 0 && requestedSize === participants.length) {
-        await interaction.editReply('Set `party_size` below the number of players to split the voice roster.');
-        return;
-      }
+      const compatibility = interaction.options.getString('compatibility');
+      const store = interaction.options.getString('store');
       const response = await apiFetch('/api/game-lookup/shared', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           participants,
-          discordIds: !usersString,
+          discordIds: !roster.manual,
           limit,
           maxBuyers,
+          mods: mods ?? undefined,
+          includeUnverified: includeUnverified || undefined,
+          allowUnknown: compatibility === 'unknown' || undefined,
+          store: store?.trim() ?? undefined,
           partySize: requestedSize ?? undefined,
         }),
       });
@@ -334,104 +207,15 @@ const command: Command = {
         }
       }
       if (!response.ok) throw new Error(`Shared game lookup returned ${response.status}`);
-      const {
-        games,
-        users,
-        unresolved,
-        partySize,
-        targetSize = partySize,
-        total,
-      } = (await response.json()) as {
-        games: SharedGame[];
-        users: UserMapping[];
-        unresolved: string[];
-        partySize: number;
-        targetSize?: number;
-        total: number;
-      };
-      const unlinked = unresolved.map((id) => displayNames.get(id) ?? id).join(', ');
-      if (partySize < 2) {
-        await interaction.editReply('Select at least two distinct players to find shared games.');
+      const result = (await response.json()) as SharedResponse;
+      const formatted = sharedResults(result, roster, limit);
+      if ('error' in formatted) {
+        await interaction.editReply(formatted.error);
         return;
       }
-      if (games.length === 0 && users.length === 0) {
-        await interaction.editReply(
-          `No free-to-claim games fit a group of ${targetSize}. Link a Steam account to check for games players already own.${unlinked ? ` Unlinked or ambiguous: ${unlinked.slice(0, 1400)}` : ''}`,
-        );
-        return;
-      }
-      if (unlinked)
-        await interaction.followUp({
-          content: `Steam ownership is unknown for ${unlinked.slice(0, 1400)}. They count toward the party size and can join free-to-claim or single-copy games.`,
-          flags: MessageFlags.Ephemeral,
-        });
-      const userLabels = new Map(
-        users.map((user) => [user.steamId, displayNames.get(user.discordId) ?? user.nickname ?? user.username]),
-      );
-      const userList = [...userLabels.values(), ...unresolved.map((id) => displayNames.get(id) ?? id)].join(', ');
-      if (games.length === 0) {
-        await interaction.editReply(`No shared games with a configured player range fit a group of ${targetSize}.`);
-        return;
-      }
-
+      const { embed, notice, shown } = formatted;
+      const { games, users, partySize, targetSize = partySize } = result;
       const subgroup = targetSize < partySize;
-      const available = subgroup ? ` (from ${partySize} available)` : '';
-      let description = `🎮 Found ${total} games for ${targetSize} players${available}.\n\n**👥 Players:** ${userList.slice(0, 800)}`;
-
-      if (blacklistedUsers.length > 0) {
-        description += `\n\n**🚫 Blacklisted:** ${blacklistedUsers.join(', ').slice(0, 400)}`;
-      }
-
-      description += '\n\n**🎯 Games:**';
-      let shown = 0;
-      for (const game of games) {
-        const metacritic = game.metacritic?.score ? ` (${game.metacritic.score}/100)` : '';
-        const profile = game.partyPlay;
-        const mod = profile && targetSize > profile.maxPlayers ? profile.mod : undefined;
-        let playerRange = '';
-        if (profile) {
-          const range = mod
-            ? `up to ${mod.maxPlayers}`
-            : profile.minPlayers === profile.maxPlayers
-              ? profile.maxPlayers
-              : `${profile.minPlayers}–${profile.maxPlayers}`;
-          playerRange = ` · ${range} players`;
-        }
-        const modNote = mod ? ` · Mod required for ${mod.allPlayers ? 'all players' : 'the host'}` : '';
-        const host = game.hostSteamId ? (userLabels.get(game.hostSteamId) ?? game.hostSteamId) : null;
-        const buyers = game.missingSteamIds?.map((id) => userLabels.get(id) ?? id) ?? [];
-        const discount = game.priceOverview?.discountPercent;
-        const sale = discount ? ` (${discount}% off)` : '';
-        const price = game.freeToClaim ? 'Free to claim' : gamePrice(game);
-        let copies = '';
-        if (!game.freeToClaim && host) copies = ` · One copy is enough. Host: ${host}`;
-        else if (!game.freeToClaim && buyers.length) copies = `${sale} · Needs a copy: ${buyers.join(', ')}`;
-        else if (!game.freeToClaim && subgroup) {
-          const owners = game.ownerSteamIds?.map((id) => userLabels.get(id) ?? id) ?? [];
-          const count = game.buyersNeeded ?? 0;
-          const purchases = count > 0 ? ` · ${count} ${count === 1 ? 'copy' : 'copies'} needed` : '';
-          copies = `${count > 0 ? sale : ''} · Owners: ${owners.join(', ').slice(0, 250)}${purchases}`;
-        }
-        const row = `\n${shown + 1}. **${(game.name ?? 'Unknown game').slice(0, 100)}**${metacritic} - ${price}${copies}${playerRange}${modNote}`;
-        if (description.length + row.length > 4096) break;
-        description += row;
-        shown++;
-      }
-
-      const embed = new EmbedBuilder()
-        .setTitle(`🎮 Shared Games: ${searchContext}`)
-        .setDescription(description)
-        .setColor(0x00ff00)
-        .setFooter({ text: `Showing ${shown} of ${total} games • Powered by NerdHub` })
-        .setTimestamp();
-
-      if (total > limit && shown === limit && limit < 25) {
-        embed.addFields({
-          name: '📝 Note',
-          value: `Only showing first ${limit} games. Use the \`limit\` parameter to see more (max 25).`,
-        });
-      }
-
       if (voiceSource && destinations.length > 0 && subgroup && shown > 0) {
         const picker = new StringSelectMenuBuilder()
           .setCustomId(gamePicker)
@@ -443,6 +227,7 @@ const command: Command = {
             })),
           );
         const message = await interaction.editReply({
+          content: notice ?? null,
           embeds: [embed],
           components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(picker)],
         });
@@ -460,10 +245,7 @@ const command: Command = {
         const remaining = participants.filter((id) => !group.players.includes(id));
         shufflePlayers(remaining);
         const otherGroups = splitRemainingPlayers(remaining, destinations.length - 1);
-        const mod = game.partyPlay && targetSize > game.partyPlay.maxPlayers ? game.partyPlay.mod : undefined;
-        const notes = [group.note, mod ? `Mod required for ${mod.allPlayers ? 'all players' : 'the host'}.` : undefined]
-          .filter(Boolean)
-          .join('\n');
+        const notes = [group.note, modeNote(game, targetSize)].filter(Boolean).join('\n');
         await confirmVoiceSplit(
           interaction,
           voiceSource,
@@ -477,17 +259,20 @@ const command: Command = {
           ],
           `Voice split for ${game.name}`.slice(0, 256),
           notes,
+          notice,
         );
         return;
       }
 
-      await interaction.editReply({ embeds: [embed] });
+      await publishSharedResult(interaction, embed, notice);
     } catch (error) {
       logger.error({ error }, 'Error in sharedgame command');
       if (interaction.deferred || interaction.replied) {
-        await interaction.editReply(
-          teams ? 'An error occurred while shuffling teams.' : 'An error occurred while finding shared games.',
-        );
+        await interaction.editReply({
+          content: teams ? 'An error occurred while shuffling teams.' : 'An error occurred while finding shared games.',
+          components: [],
+          embeds: [],
+        });
       }
     }
   },

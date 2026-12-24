@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { apiFetch } from '../lib/api.js';
 import type { Message } from 'discord.js';
 import type { QuoteConfig, QuoteParseResult } from '../types.js';
@@ -11,7 +12,7 @@ export function invalidateQuoteMonitoringConfig(guildId: string): void {
 }
 
 async function fetchQuoteMonitoringConfig(guildId: string): Promise<QuoteConfig | null> {
-  const response = await apiFetch(`/api/QuoteCategories/guild/${guildId}`);
+  const response = await requestWithRetry(`/api/QuoteCategories/guild/${guildId}`);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Quote configuration returned ${response.status}`);
   const config = await response.json() as {
@@ -31,8 +32,7 @@ function loadQuoteMonitoringConfig(guildId: string): Promise<QuoteConfig | null>
   if (cached && cached.expiresAt > Date.now()) return cached.config;
   const config = fetchQuoteMonitoringConfig(guildId).catch((error: unknown) => {
     if (monitoringCache.get(guildId)?.config === config) monitoringCache.delete(guildId);
-    logger.warn({ error, guildId }, 'Could not load quote monitoring configuration');
-    return null;
+    throw error;
   });
   monitoringCache.set(guildId, { expiresAt: Date.now() + configTtlMs, config });
   return config;
@@ -90,37 +90,66 @@ function parseQuote(content: string): QuoteParseResult | null {
   return null;
 }
 
+// Retain only a bounded number of messages. A negative configuration response
+// is final. Transport failures, throttling and server errors have a short retry budget.
+async function requestWithRetry(path: string, options?: RequestInit): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await apiFetch(path, options);
+      if (attempt >= 2 || (response.status < 500 && ![408, 429].includes(response.status))) return response;
+      await response.body?.cancel();
+    } catch (error) {
+      if (attempt >= 2) throw error;
+    }
+    await delay(250 * 2 ** attempt);
+  }
+}
+
+const pending: (() => void)[] = [];
+let running = 0;
+
 export async function handleQuoteMessage(message: Message): Promise<void> {
   if (!message.guild || message.author.bot) return;
   const parsedQuote = parseQuote(message.content);
   if (!parsedQuote) return;
-
-  const monitoringConfig = await loadQuoteMonitoringConfig(message.guild.id);
-  if (!shouldMonitorMessage(message, monitoringConfig)) return;
-
+  const guildId = message.guild.id;
+  const context = { messageId: message.id, guildId, channel: message.channelId };
+  if (pending.length >= 200) {
+    logger.error(context, 'Quote queue full, capture skipped');
+    return;
+  }
+  if (running >= 6) await new Promise<void>(resolve => pending.push(resolve));
+  else running++;
+  let stage = 'configuration';
   try {
-    const response = await apiFetch(`/api/Quotes`, {
+    const monitoringConfig = await loadQuoteMonitoringConfig(guildId);
+    if (!shouldMonitorMessage(message, monitoringConfig)) return;
+    stage = 'capture';
+    const response = await requestWithRetry('/api/Quotes', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        quoteText: parsedQuote.quoteText,
-        quotedPersons: parsedQuote.quotedPersons,
+        ...parsedQuote, guildId,
         submitter: message.author.displayName || message.author.username,
         discordUserId: message.author.id,
         channelId: message.channelId,
-        channelName: message.channel.isTextBased() && 'name' in message.channel ? (message.channel as { name: string }).name : null,
+        channelName: message.channel.isTextBased() && 'name' in message.channel ? message.channel.name : '',
         messageId: message.id,
         timestamp: message.createdAt.toISOString(),
       }),
     });
-
-    if (response.ok) {
-      logger.info({ messageId: message.id, channel: message.channelId }, 'Quote saved');
-      await message.react('📝');
-    } else {
-      logger.error({ status: response.status, body: await response.text() }, 'Failed to save quote');
+    if (!response.ok) throw new Error(`Quote capture returned ${response.status}`);
+    logger.info(context, 'Quote saved');
+    try {
+      await message.react('\u{1f4dd}');
+    } catch (error) {
+      logger.warn({ ...context, error }, 'Quote saved, reaction failed');
     }
   } catch (error) {
-    logger.error({ error }, 'Error saving quote');
+    logger.error({ ...context, stage, error }, 'Quote processing failed');
+  } finally {
+    const next = pending.shift();
+    if (next) next();
+    else running--;
   }
 }

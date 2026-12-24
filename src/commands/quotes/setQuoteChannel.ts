@@ -20,6 +20,10 @@ const command: Command = {
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     if (!interaction.guild) return;
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+      await interaction.editReply('Only server administrators can manage quote monitoring.');
+      return;
+    }
 
     const channel = interaction.options.getChannel('channel', true);
     const isCategory = channel.type === ChannelType.GuildCategory;

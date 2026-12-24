@@ -54,7 +54,7 @@ test('message event records a Unicode multiline conversation, deduplicates peopl
   assert.deepEqual(posted, {
     quoteText: 'Alice: "first"\nBob: "雪 ❄"\nAlice: "again"', quotedPersons: ['Alice', 'Bob'],
     submitter: 'login', discordUserId: '9007199254740993', channelId: '42', channelName: 'chatter',
-    messageId: '9007199254740995', timestamp: '2024-02-29T15:00:00.000Z',
+    guildId: 'category', messageId: '9007199254740995', timestamp: '2024-02-29T15:00:00.000Z',
   });
 });
 
@@ -91,8 +91,7 @@ test('monitoring errors can recover immediately and failed quote writes never ad
     return fail(500);
   });
   await event.execute(message);
-  await event.execute(message);
-  assert.equal(fetch.mock.callCount(), 3);
+  assert.equal(fetch.mock.callCount(), 5);
   assert.deepEqual(reactions, []);
 });
 
@@ -113,8 +112,38 @@ test('saving configuration invalidates the capture cache and quote status descri
   });
   await event.execute(message);
   assert.equal(reactions.length, 0);
-  await run(setChannel, { channel: category }, { guild });
+  await run(setChannel, { channel: category }, { guild, memberPermissions: { has: flag => flag === 8n } });
   await event.execute(message);
   assert.equal(reactions.length, 1);
-  assert.match((await run(quoteStatus, {}, { guild })).embed.description, /Category Mode.*#chatter/s);
+  assert.match((await run(quoteStatus, {}, { guild, memberPermissions: { has: flag => flag === 8n } })).embed.description, /Category Mode.*#chatter/s);
+});
+
+test('lost response retries the same message and a rejected reaction never retries the write', async () => {
+  const receipts = new Set();
+  let reactions = 0;
+  const { message } = fixture('"hello" - Someone', '172', {
+    async react() { reactions++; throw new Error('Missing reaction permission'); },
+  });
+  const fetch = mockApi(async request => {
+    if (request.method === 'GET') return Response.json({ categoryId: '42', categoryName: '#chatter' });
+    const capture = await request.json();
+    if (!receipts.has(capture.messageId)) {
+      receipts.add(capture.messageId);
+      throw new Error('Response lost');
+    }
+    return Response.json(capture);
+  });
+  await event.execute(message);
+  assert.equal(fetch.mock.callCount(), 3);
+  assert.equal(receipts.size, 1);
+  assert.equal(reactions, 1);
+});
+
+test('config commands require administrator permission at execution and reject delegated access', async () => {
+  const fetch = mockApi(() => fail(403));
+  for (const command of [setChannel, quoteStatus]) {
+    const outcome = await run(command, {}, { guild: { id: '42' }, memberPermissions: { has: () => false } });
+    assert.match(outcome.reply, /administrators/);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
 });

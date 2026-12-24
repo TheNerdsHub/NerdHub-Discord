@@ -45,7 +45,8 @@ export function mockInteraction(input = {}, extra = {}) {
       interaction.replied = true;
       record('reply', value);
     },
-    async editReply(value) { record('edit', value); },
+    async editReply(value) { interaction.replied = true; record('edit', value); },
+    async deleteReply() { interaction.deleted = true; },
     async followUp(value) { record('followUp', value); },
     ...extra,
   };

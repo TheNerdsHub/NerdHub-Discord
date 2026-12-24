@@ -1,4 +1,4 @@
-name: Publish Discord Bot Docker Image
+name: Discord checks and coordinated release
 
 on:
   push:
@@ -19,47 +19,21 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-  build-and-push:
-    if: github.event_name == 'push'
-    needs: test
+      - run: npm run lint
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-
+    needs: test
+    permissions: {}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v5
-
-      - name: Generate timestamp tag (Central Time)
-        id: gen_ts
+      - name: Dispatch the coordinated release
+        env:
+          GH_TOKEN: ${{ secrets.NERDHUB_RELEASE_TOKEN }}
         run: |
-          TS="v$(TZ='America/Chicago' date +'%Y.%m.%d.%H%M%S')"
-          echo "timestamp=$TS" >> $GITHUB_OUTPUT
-
-      - name: Create & push Git tag
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "${{ steps.gen_ts.outputs.timestamp }}" -m "Release ${{ steps.gen_ts.outputs.timestamp }}"
-          git push origin "${{ steps.gen_ts.outputs.timestamp }}"
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build & push Docker image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: Dockerfile.discordbot
-          platforms: linux/amd64
-          push: true
-          build-args: VERSION=${{ steps.gen_ts.outputs.timestamp }}
-          tags: |
-            ghcr.io/thenerdshub/nerdhub-discord:${{ steps.gen_ts.outputs.timestamp }}
-            ghcr.io/thenerdshub/nerdhub-discord:latest
-
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo '::warning::Unified release skipped. Configure the NERDHUB_RELEASE_TOKEN Actions secret to enable it.'
+            exit 0
+          fi
+          gh workflow run app-image.yml --repo TheNerdsHub/NerdHub-Docker --ref main \
+            -f backend_ref=main -f frontend_ref=main -f discord_ref=main
