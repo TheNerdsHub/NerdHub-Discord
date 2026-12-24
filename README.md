@@ -45,6 +45,10 @@ Run `/sharedgame` in the text channel where the result should appear. The bot st
 
 Link Steam and Discord IDs under **Admin → Accounts**. Display handles in My Profile are independent. In **Admin → Games → Manage Games → Party Settings**, choose the edition and confirm native, mod-only, native plus mod, or solo. Record the player range, connection, copy requirement and compatible editions and stores for each mode. Add a tested version, installation audience and HTTPS guide when available. **Admin → Games → Party Play** prioritizes reported issues and commonly owned titles awaiting review.
 
+Use **Edit Party Play** on a game’s details page or **Admin → Games → Party Play → Reviewed Games** to update an existing mode. Two or more distinct **Compatible Stores** confirm crossplay. An empty list keeps each store separate, and a single store restricts the mode to that store. Store aliases such as `PS` and `PlayStation` count as one. For merged games, also select the compatible editions.
+
+**Add Free Version** can mark a mobile or other store version free, including ad-supported access with an optional ad-free price. `/sharedgame` names the free store and any optional upgrade. Choosing a different store excludes that free version.
+
 The API checks actual editions, roster and mode before ranking and limiting results. A store Multiplayer tag is a review hint. Confirmed mod-only games qualify without it. Voice searches include online and remote play. Select in-person play in the web planner for LAN or local games. Players without linked accounts count toward the group size and can join free-to-claim or single-copy games. A group that owns compatible copies can play even if no price was found. The preview keeps the selected host and identifies any missing copies before a voice move.
 
 In **Game Night**, select players, systems and constraints. Save up to five matches to the shared group shortlist. It stays available until a member replaces it. Use `/shortlist` to preview it privately and select **Post to this channel** to share. The list contains recommendations and setup details without the player roster.

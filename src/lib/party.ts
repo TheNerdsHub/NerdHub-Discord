@@ -34,6 +34,7 @@ export interface SharedGame extends GamePrice {
     connection: string;
     edition?: string | null;
     stores: string[];
+    freeVersion?: { store: string; withAds: boolean; adFreePrice?: string | null } | null;
     mod?: {
       maxPlayers: number;
       allPlayers: boolean;
@@ -96,7 +97,14 @@ export function modeNote(game: SharedGame, target: number): string {
   }
   if (game.mode?.edition) notes.push(escapeMarkdown(game.mode.edition.slice(0, 140)));
   if (game.mode?.connection === 'remote') notes.push('Remote play');
-  if (game.mode?.stores.length) notes.push(escapeMarkdown(game.mode.stores.join(' / ').slice(0, 120)));
+  const version = game.mode?.freeVersion;
+  if (version) {
+    notes.push(`${version.withAds ? 'Free with ads' : 'Free'} on ${escapeMarkdown(version.store)}`);
+    if (version.adFreePrice) notes.push(`Ad-free option ${escapeMarkdown(version.adFreePrice)}`);
+  }
+  if (game.mode?.stores.length && (!version || game.mode.stores.length > 1)) {
+    notes.push(escapeMarkdown(game.mode.stores.join(' / ').slice(0, 120)));
+  }
   if (game.compatibilityUnknown) notes.push('Cross-play unverified');
   return notes.join(' · ');
 }
@@ -129,11 +137,13 @@ export function sharedGameRow(
   const buyers = game.missingSteamIds?.map((id) => userLabels.get(id) ?? id) ?? [];
   const discount = game.bestOffer?.price?.discountPercent ?? game.priceOverview?.discountPercent;
   const sale = discount ? ` (${discount}% off)` : '';
-  const price = game.mode?.unverified ? 'Shared ownership' : game.freeToClaim
-    ? 'Free to claim'
-    : game.mode && !game.buyersNeeded
-      ? 'No purchase needed'
-      : gamePrice(game);
+  const price = game.mode?.unverified
+    ? 'Shared ownership'
+    : game.freeToClaim && !game.mode?.freeVersion
+      ? 'Free to claim'
+      : game.mode && !game.buyersNeeded
+        ? 'No purchase needed'
+        : gamePrice(game);
   let copies = '';
   if (!game.freeToClaim && host) copies = ` · One copy is enough. Host: ${host}`;
   else if (!game.freeToClaim && buyers.length) copies = `${sale} · Needs a copy: ${buyers.join(', ')}`;

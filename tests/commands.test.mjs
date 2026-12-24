@@ -467,6 +467,18 @@ test('sharedgame shows a single-copy host and counts guests without Steam accoun
   assert.equal(calls.at(-1).value.content, undefined);
 });
 
+test('sharedgame identifies ad-supported access and keeps the upgrade optional', async () => {
+  mockApi(async () => Response.json({
+    games: [{ name: 'Mobile Party', freeToClaim: true, buyersNeeded: 0,
+      mode: { minPlayers: 2, maxPlayers: 8, stores: ['Steam', 'Google Play'], connection: 'online',
+        freeVersion: { store: 'Google Play', withAds: true, adFreePrice: '1.99 USD' } } }],
+    users: [], unresolved: ['Alice', 'Bob'], partySize: 2, targetSize: 2, total: 1,
+  }));
+  const { embed } = await run(get('sharedgame'), { users: 'Alice, Bob', max_buyers: 0 });
+  assert.match(embed.description, /Mobile Party.*Free with ads on Google Play.*Ad-free option 1.99 USD/);
+  assert.doesNotMatch(embed.description, /Free to claim|Needs a copy|Host:/);
+});
+
 test('sharedgame shows free-to-claim games for a subgroup without linked owners or a purchase budget', async () => {
   mockApi(async request => {
     assert.deepEqual(await request.json(), {
