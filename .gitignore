@@ -1,5 +1,7 @@
 node_modules/
 dist/
+quote-exports/
+quotes*.csv
 .env
 .env.local
 .env.*.local

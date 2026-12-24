@@ -4,3 +4,5 @@
 .env.*
 node_modules
 dist
+quote-exports/
+quotes*.csv

@@ -78,6 +78,34 @@ Alice: "One more round?"
 Sam: "Only if we switch teams."
 ```
 
+Both the bot and the importer accept straight or curly quotation marks. They normalize the capitalization of ordinary speaker names and dialogue labels. For example, `parker` and `PaRker` both become `Parker`. The words spoken and the logger's Discord ID stay intact. Use the web editor to merge separate names such as Alex and Alexander.
+
+### One-time Quote History Export
+
+From this repository, use the existing bot's `DISCORD_BOT_TOKEN` in your local `.env` or environment. The bot needs **View Channel** and **Read Message History** in each of the three channels and **Message Content Intent** enabled in the Discord Developer Portal. In Discord, enable Developer Mode and right-click the category to copy its ID.
+
+```sh
+npm ci
+npm run build
+npm run export:quotes -- CATEGORY_ID quotes.csv
+```
+
+The export requires exactly three direct text or announcement channels. It writes every available message, grouped by channel and newest first within each channel. The CSV includes original text, source IDs, message links, and attachment and embed metadata. Threads and deleted messages are outside the export, and attachment files are not downloaded. The command prints a count and the oldest timestamp per channel. Omit `quotes.csv` to use `quotes-CATEGORY_ID.csv`. Choose a fresh output path for each run.
+
+When importing into a spreadsheet, treat Discord IDs and message content as text to preserve large IDs and prevent message text from being interpreted as formulas.
+
+### One-time Quote History Import
+
+Use the CSV from the export command. Set `API_URL_INTERNAL` to the NerdHub base URL reachable from this machine and `NERDHUB_API_TOKEN` to the shared bot API credential. Run `npm run build` first, then:
+
+```sh
+npm run import:quotes -- quotes.csv
+```
+
+The importer uses the same parser as live capture. It retains original message IDs and timestamps and reports imported quotes, existing quotes, and skipped messages. NerdHub skips duplicates by Discord server ID and message ID, including archived entries. If an import stops, fix the error and rerun the same CSV to finish the remaining messages.
+
+For a manually reviewed file, keep the original columns and add both `quote_text` and `quoted_persons_json`. When those columns exist, only the reviewed values are imported. Leave both cells blank to skip the row. Enter the quote text and a JSON list such as `["Parker","Sam"]` to accept a row, or use `[]` if the speaker is unknown. Never let a spreadsheet round the Discord IDs. Keep exports private in `quote-exports/`, which Git and Docker ignore.
+
 ## Configuration
 
 Copy `.env.example` to `.env` for local development. Keep secrets out of source control.

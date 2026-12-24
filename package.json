@@ -12,6 +12,8 @@
     "format": "prettier --write 'src/**/*.ts'",
     "typecheck": "tsc --noEmit",
     "deploy": "tsx src/deploy-commands.ts",
+    "export:quotes": "node dist/export-quotes.js",
+    "import:quotes": "node dist/import-quotes.js",
     "test": "npm run build && node --test tests/*.test.mjs"
   },
   "repository": {
@@ -20,6 +22,7 @@
   },
   "license": "ISC",
   "dependencies": {
+    "csv-parse": "^7.0.3",
     "discord.js": "^14.26.4",
     "dotenv": "^16.5.0",
     "pino": "^9.6.0",
