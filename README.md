@@ -134,6 +134,8 @@ Copy `.env.example` to `.env` for local development. Keep secrets out of source 
 
 With `NERDHUB_PUBLIC_URL` set, the title of a `/randomgame` or `/getgame` result opens the NerdHub game page. Storefront links follow the game details. The same setting links `/bracket status` to the bracket and lets `/check-health` display the public `/api/Version/ready` URL. If omitted, game titles fall back to Steam when available, bracket links show a relative path, and health checks withhold the internal address.
 
+Both game commands show the header when available and fall back to the portrait. For saved SteamGridDB art, the footer credits the artist. Discord needs a reachable `NERDHUB_PUBLIC_URL` to display images hosted by NerdHub. Without it, the bot skips local artwork and can still show images hosted by Steam or IGDB.
+
 ## Run and Register Commands
 
 Use Node.js 26 and npm. For local development, run `npm ci` followed by `npm run dev`. For a compiled deployment, supply the Discord application ID as the first argument. Supply the guild ID for server-only registration or omit it for global commands.

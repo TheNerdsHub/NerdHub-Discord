@@ -1,6 +1,12 @@
 import { EmbedBuilder, escapeMarkdown } from 'discord.js';
+import { env } from '../config.js';
 import { publicUrl } from './api.js';
 import { gamePrice, type GamePrice } from './game-price.js';
+
+interface ImageCredit {
+  source: string;
+  author?: string | null;
+}
 
 interface Storefront {
   storeId?: string | null;
@@ -15,6 +21,9 @@ export interface LookupGame extends GamePrice {
   matchedAppId?: number | null;
   name: string;
   headerImage?: string | null;
+  portraitImage?: string | null;
+  headerCredit?: ImageCredit | null;
+  portraitCredit?: ImageCredit | null;
   shortDescription?: string | null;
   listings?: { store: Storefront }[] | null;
   storefronts?: Storefront[] | null;
@@ -86,11 +95,21 @@ export function gameEmbed(
   const primary = key ? (publicUrl(`/games/${encodeURIComponent(key)}`) ?? steam) : steam;
   if (primary) embed.setURL(primary);
 
-  const image = game.headerImage;
-  if (image?.startsWith('/')) {
-    const cover = publicUrl(image);
-    if (cover) embed.setImage(cover);
-  } else if (image && /^https?:\/\//i.test(image)) embed.setImage(image);
+  for (const slot of ['header', 'portrait'] as const) {
+    const image = artworkUrl(game, slot);
+    if (!image) continue;
+    embed.setImage(image);
+    const credit = game[`${slot}Credit`];
+    if (credit?.source === 'SteamGridDB' && credit.author) {
+      // Embed footers are plain text. Credit only the image actually displayed.
+      const author = credit.author.replace(/[\p{C}\s]+/gu, ' ').trim();
+      if (author) {
+        const name = Array.from(author).slice(0, 160).join('');
+        embed.setFooter({ text: `Powered by NerdHub · Art by ${name} on SteamGridDB` });
+      }
+    }
+    break;
+  }
 
   const links = storefrontLinks(game);
   if (links) embed.addFields({ name: 'Storefronts', value: links });
@@ -100,6 +119,29 @@ export function gameEmbed(
   if (limit > 0)
     embed.setDescription(game.shortDescription ? shorten(game.shortDescription, limit) : 'No description available.');
   return embed;
+}
+
+function artworkUrl(game: LookupGame, slot: 'header' | 'portrait'): string | undefined {
+  const image = game[`${slot}Image`];
+  if (!image || image.length > 2048 || /[\p{C}\\]/u.test(image)) return;
+  if (image.startsWith('/')) {
+    // Only the public cover route is shareable. Never expose preview tokens
+    // or resolve catalog-supplied paths relative to the internal API.
+    if (!/^\/api\/Games\/by-id\/[a-f0-9]{1,24}\/cover(?:\?|$)/i.test(image)) return;
+    const path = publicUrl(image);
+    const url = path && URL.parse(path);
+    if (!url || url.hash || (url.searchParams.get('slot') ?? 'header') !== slot) return;
+    for (const [key, value] of url.searchParams) {
+      if (key === 'slot' && value === slot) continue;
+      if (key !== 'v' || !/^[a-f0-9]{1,64}$/i.test(value)) return;
+    }
+    return url.href;
+  }
+  if (game[`${slot}Credit`]?.source === 'SteamGridDB' || !/^https?:\/\//i.test(image)) return;
+  const url = URL.parse(image);
+  if (!url || url.username || url.password || url.origin === new URL(env.API_URL_INTERNAL).origin) return;
+  if (env.NERDHUB_PUBLIC_URL && url.origin === new URL(env.NERDHUB_PUBLIC_URL).origin) return;
+  return url.href;
 }
 
 function storefrontLinks(game: LookupGame): string {
