@@ -19,12 +19,14 @@ export interface LookupGame extends GamePrice {
   id?: string;
   appid: number | null;
   matchedAppId?: number | null;
+  matchedEditionId?: string | null;
   name: string;
   headerImage?: string | null;
   portraitImage?: string | null;
   headerCredit?: ImageCredit | null;
   portraitCredit?: ImageCredit | null;
   shortDescription?: string | null;
+  availability?: { platforms: string[]; stores: string[] } | null;
   listings?: { store: Storefront }[] | null;
   storefronts?: Storefront[] | null;
   usPrices?: { offers: { store: Storefront; expiry?: string | null }[] } | null;
@@ -48,7 +50,9 @@ export function gameEmbed(
   mode: 'random' | 'lookup',
   platformLabels?: string[],
 ): EmbedBuilder {
-  const platforms = platformLabels ?? Object.entries(game.platforms ?? {})
+  // Older platformLabels can include sibling editions. An explicit empty list
+  // for this edition must stay empty even if another version supports a system.
+  const platforms = game.availability?.platforms ?? platformLabels ?? Object.entries(game.platforms ?? {})
     .filter(([, supported]) => supported)
     .map(([key]) => key.charAt(0).toUpperCase() + key.slice(1));
   const genres = (game.genres ?? []).map((g) => g.description).join(', ');
@@ -62,7 +66,9 @@ export function gameEmbed(
     .setFooter({ text: 'Powered by NerdHub' })
     .setTimestamp()
     .addFields({ name: '\u{1F4B0} Price', value: shorten(gamePrice(game), 256), inline: true });
-  const storeId = game.matchedAppId ?? game.appid;
+  // A non-Steam edition can be grouped under a Steam title. The root's
+  // app ID must not direct members away from the edition in this embed.
+  const storeId = game.matchedAppId ?? (game.matchedEditionId ? null : game.appid);
   if (storeId) embed.addFields({ name: '\u{1F522} App ID', value: String(storeId), inline: true });
   embed.addFields(
     { name: '\u{1F5A5}\uFE0F Platforms', value: shorten(platforms.map((name) => escapeMarkdown(name)).join(', ') || 'Unknown', 256), inline: true },
@@ -90,7 +96,7 @@ export function gameEmbed(
   }
   embed.addFields({ name: '\u{1F465} Owned By', value: shorten(owners || 'Unknown', 1024) });
 
-  const key = storeId ?? game.id;
+  const key = storeId ?? game.matchedEditionId ?? game.id;
   const steam = storeId ? `https://store.steampowered.com/app/${storeId}` : undefined;
   const primary = key ? (publicUrl(`/games/${encodeURIComponent(key)}`) ?? steam) : steam;
   if (primary) embed.setURL(primary);

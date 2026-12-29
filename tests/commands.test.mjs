@@ -755,6 +755,54 @@ test('ping stays local and health differentiates a ready API, Mongo outage, and 
   assert.match((await run(get('check-health'))).embed.fields.find(field => field.name.includes('Error')).value, /Connection timeout/);
 });
 
+test('both game embeds use selected-edition platform groups without inferring ownership or sibling support', async () => {
+  const availability = {
+    platforms: ['PC', 'PlayStation', 'Nintendo', 'Android', 'iOS'],
+    stores: ['Microsoft Store', 'PlayStation', 'Nintendo', 'Google Play', 'App Store'],
+  };
+  const game = { ...lookup, appid: null, availability, librarySource: 'Xbox', ownedBy: null,
+    listings: availability.stores.map((name, index) => ({ store: { name, url: 'https://example.org/' + index } })) };
+  mockApi(() => Response.json({ game, platformLabels: ['Windows', 'Xbox 360'] }));
+  for (const command of ['getgame', 'randomgame']) {
+    const { embed } = await run(get(command), { name: game.name });
+    assert.equal(embed.fields.find(field => field.name.includes('Platforms')).value, availability.platforms.join(', '));
+    assert.equal(embed.fields.find(field => field.name.includes('Owned By')).value, 'Unknown');
+    const links = embed.fields.find(field => field.name === 'Storefronts').value;
+    assert.match(links, /Microsoft Store.*PlayStation.*Nintendo.*Google Play.*App Store/);
+  }
+  availability.platforms = [];
+  const { embed } = await run(get('randomgame'));
+  assert.equal(embed.fields.find(field => field.name.includes('Platforms')).value, 'Unknown');
+});
+
+test('a non-Steam match links back to its own edition even under a Steam parent', async () => {
+  const matchedEditionId = '671ad0000000000000000017';
+  const game = { ...lookup, matchedEditionId, listings: [], availability: { platforms: ['Nintendo'], stores: [] } };
+  mockApi(() => Response.json({ game, platformLabels: ['Windows', 'Nintendo Switch'] }));
+  const { embed } = await run(get('getgame'), { name: game.name });
+  assert.equal(embed.url, 'https://hub.example.org/games/' + matchedEditionId);
+  assert.equal(embed.fields.find(field => field.name.includes('Platforms')).value, 'Nintendo');
+  assert.ok(embed.fields.every(field => !field.name.includes('App ID')));
+  game.matchedAppId = 43;
+  const steam = await run(get('getgame'), { appid: 43 });
+  assert.equal(steam.embed.url, 'https://hub.example.org/games/43');
+  assert.equal(steam.embed.fields.find(field => field.name.includes('App ID')).value, '43');
+});
+
+test('long configured platform groups are escaped and stay within the game embed budget', async () => {
+  const platforms = ['Arcade *Deluxe*', ...Array(100).fill('Portable console')];
+  const game = { ...lookup, availability: { platforms, stores: ['Steam'] }, name: 'X'.repeat(300),
+    shortDescription: 'a'.repeat(5000), ownedBy: { steamId: Array(120).fill('owner') } };
+  mockApi(() => Response.json({ game }));
+  const { embed } = await run(get('getgame'), { appid: 42 });
+  const labels = embed.fields.find(field => field.name.includes('Platforms')).value;
+  assert.ok(labels.startsWith('Arcade \\*Deluxe\\*'));
+  assert.equal(labels.length, 256);
+  assert.ok(labels.endsWith('...'));
+  assert.ok(embed.fields.reduce((sum, field) => sum + field.name.length + field.value.length,
+    embed.title.length + embed.description.length + embed.footer.text.length) <= 6000);
+});
+
 test('game embeds follow resolved labels and listings even when a configured list is empty', async () => {
   const game = { ...lookup, librarySource: 'Xbox', storefronts: [{ name: 'Legacy', url: 'https://example.org/old' }],
     listings: [

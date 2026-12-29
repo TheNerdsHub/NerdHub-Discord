@@ -138,7 +138,9 @@ Copy `.env.example` to `.env` for local development. Keep secrets out of source 
 | `NERDHUB_PUBLIC_URL` | Optional HTTP or HTTPS base URL members use, such as `https://hub.example.org` or `http://localhost:5173` in local Vite development. An empty value disables public links. Include any deployment path prefix. Omit `/api`, credentials, query parameters and fragments. |
 | `DISCORD_VERSION_PORT` | Optional port for the bot's version endpoint. |
 
-With `NERDHUB_PUBLIC_URL` set, the title of a `/randomgame` or `/getgame` result opens the NerdHub game page. Storefront links follow the game details. The same setting links `/bracket status` to the bracket and lets `/check-health` display the public `/api/Version/ready` URL. If omitted, game titles fall back to Steam when available, bracket links show a relative path, and health checks withhold the internal address.
+In `/randomgame` and `/getgame`, **Platforms** shows the selected edition’s availability groups from **Admin → Platforms & Stores**. **Storefronts** links to that edition’s product pages. Check **Owned By** for players and the game’s Party Play settings for crossplay. Older API responses fall back to configured system labels.
+
+With `NERDHUB_PUBLIC_URL` set, the title of a `/randomgame` or `/getgame` result opens the NerdHub game page. The same setting links `/bracket status` to the bracket and lets `/check-health` display the public `/api/Version/ready` URL. If omitted, game titles fall back to Steam when available, bracket links show a relative path, and health checks withhold the internal address.
 
 Both game commands show the header when available and fall back to the portrait. For saved SteamGridDB art, the footer credits the artist. Discord needs a reachable `NERDHUB_PUBLIC_URL` to display images hosted by NerdHub. Without it, the bot skips local artwork and can still show images hosted by Steam or IGDB.
 
