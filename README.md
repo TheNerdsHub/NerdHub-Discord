@@ -19,7 +19,7 @@ The bot replies through [Discord interaction webhooks](https://docs.discord.com/
 | `/ping` | Replies with Pong. Five-second cooldown per user. | None | None |
 | `/check-health` | Privately reports API readiness, latency, build information and the configured public API address. | None | None |
 | `/getgame [appid] [name]` | Shows a game or lists matching titles. Supply at least one argument. The Steam App ID takes precedence. | None | None |
-| `/randomgame [genre] [platform]` | Picks a game. Filter by Action, Adventure, RPG or Strategy and by Windows, Mac or Linux support. | None | None |
+| `/randomgame [genre] [platform]` | Picks a game. Filter by Action, Adventure, RPG or Strategy and by a configured platform or system. | None | None |
 | `/sharedgame users:…` | Finds games for a list of names or Steam IDs. | None | None |
 | `/sharedgame [channel] [mode]` | Finds games for a voice roster or shuffles two teams without moving anyone. | View Channel in the source | View Channel in the source |
 | `/sharedgame channel_a:… channel_b:… [channel_c]` | Previews a split and moves connected players after confirmation. | [Voice permissions](#voice-permissions) | [Voice permissions](#voice-permissions) |
@@ -138,6 +138,8 @@ npm start
 ```
 
 Re-register in the same scope after command definitions change, including the new `/shortlist`, `/find-quote` and `/sharedgame` options. This also removes retired commands such as `/link-steam`. To build the Docker image, run `docker build -f Dockerfile.discordbot -t nerdhub-discord .`.
+
+For the Platforms & Stores upgrade, deploy the matching API and bot, then register once in the existing scope. Verify that `/randomgame platform` and `/sharedgame store` suggest configured names when you type a name or alias. Both commands read suggestions from `GET /api/platforms`. Future changes in **Admin → Platforms & Stores** take effect without registering commands again.
 
 Run `npm run typecheck`, `npm run lint` and `npm test` before shipping. Tests build the bot and simulate interactions, API calls, quote capture and command registration without logging in to Discord.
 
