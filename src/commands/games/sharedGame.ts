@@ -2,6 +2,7 @@ import { sharedRoster } from '../../lib/shared-roster.js';
 import { sharedResults } from '../../lib/shared-results.js';
 import { pickGameGroup, modeNote, type SharedResponse } from '../../lib/party.js';
 import { apiFetch } from '../../lib/api.js';
+import { platformChoices } from '../../lib/platform-choices.js';
 import { publishSharedResult } from '../../lib/shared-reply.js';
 import {
   ActionRowBuilder,
@@ -84,7 +85,8 @@ const command: Command = {
     .addStringOption((option) =>
       option
         .setName('store')
-        .setDescription('Limit results to a compatible store or platform, such as Steam or GOG')
+        .setDescription('Limit results to a compatible store or platform')
+        .setAutocomplete(true)
         .setMaxLength(80),
     )
     .addStringOption((option) =>
@@ -124,6 +126,8 @@ const command: Command = {
         .setDescription('Optional voice destination for a third game group')
         .addChannelTypes(ChannelType.GuildVoice),
     ),
+
+  autocomplete: platformChoices,
 
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });

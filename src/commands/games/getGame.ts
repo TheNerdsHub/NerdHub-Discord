@@ -37,9 +37,10 @@ const command: Command = {
         return;
       }
       if (!response.ok) throw new Error(`Game lookup returned ${response.status}`);
-      const { game, ownerLabels, matches, hasMore } = (await response.json()) as {
+      const { game, ownerLabels, platformLabels, matches, hasMore } = (await response.json()) as {
         game?: LookupGame;
         ownerLabels?: Record<string, string>;
+        platformLabels?: string[];
         matches?: { name: string; appid: number | null }[];
         hasMore?: boolean;
       };
@@ -55,7 +56,7 @@ const command: Command = {
         return;
       }
       if (!game) throw new Error('Game lookup returned no game');
-      const embed = gameEmbed(game, ownerLabels, 'lookup');
+      const embed = gameEmbed(game, ownerLabels, 'lookup', platformLabels);
       await interaction.editReply({ embeds: [embed] });
     } catch (error) {
       logger.error({ error }, 'Error fetching game');

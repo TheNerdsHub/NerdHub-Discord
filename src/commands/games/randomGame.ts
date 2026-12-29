@@ -1,5 +1,6 @@
 import { gameEmbed, type LookupGame } from '../../lib/game-embed.js';
 import { apiFetch } from '../../lib/api.js';
+import { platformChoices } from '../../lib/platform-choices.js';
 import { SlashCommandBuilder } from 'discord.js';
 import type { ChatInputCommandInteraction } from 'discord.js';
 import type { Command } from '../../types.js';
@@ -26,12 +27,11 @@ const command: Command = {
         .setName('platform')
         .setDescription('Filter by game platform')
         .setRequired(false)
-        .addChoices(
-          { name: 'Windows', value: 'windows' },
-          { name: 'Mac', value: 'mac' },
-          { name: 'Linux', value: 'linux' },
-        ),
+        .setMaxLength(80)
+        .setAutocomplete(true),
     ),
+
+  autocomplete: platformChoices,
 
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     await interaction.deferReply();
@@ -50,11 +50,12 @@ const command: Command = {
         return;
       }
       if (!response.ok) throw new Error(`Random game returned ${response.status}`);
-      const { game: randomGame, ownerLabels } = (await response.json()) as {
+      const { game: randomGame, ownerLabels, platformLabels } = (await response.json()) as {
         game: LookupGame;
         ownerLabels: Record<string, string>;
+        platformLabels?: string[];
       };
-      const embed = gameEmbed(randomGame, ownerLabels, 'random');
+      const embed = gameEmbed(randomGame, ownerLabels, 'random', platformLabels);
       await interaction.editReply({ embeds: [embed] });
     } catch (error) {
       logger.error({ error }, 'Error fetching random game');

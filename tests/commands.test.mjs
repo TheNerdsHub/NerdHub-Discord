@@ -10,6 +10,7 @@ await loadCommands(client);
 
 const get = name => client.commands.get(name);
 const lookup = { name: 'Moonbase', appid: 42, platforms: { linux: true, windows: false },
+  listings: [{ store: { name: 'Steam', storeId: 'steam', url: 'https://store.steampowered.com/app/42', priority: 0 } }],
   ownedBy: { steamId: ['first', 'missing'] }, genres: [{ description: 'Action' }],
   priceObservation: { status: 'stale' }, priceOverview: { finalFormatted: '¥1,480' } };
 
@@ -225,6 +226,42 @@ test('getgame truncates an owner list at the Discord embed field limit', async (
   const owners = embed.fields.find(field => field.name.includes('Owned By'));
   assert.equal(owners.value.length, 1024);
   assert.ok(owners.value.endsWith('...'));
+});
+
+test('game filter autocomplete reflects configured names, aliases, roles and visibility immediately', async () => {
+  const base = { aliases: [], rules: [], order: 1 };
+  const entries = [
+    { ...base, name: 'Hidden', platform: true, hidden: true },
+    { ...base, name: 'Retired', source: true, retired: true },
+    { ...base, name: 'Social', showOnProfile: true },
+    { ...base, name: 'Station', system: true },
+    { ...base, name: 'Console', platform: true, aliases: ['ABC'], order: 5 },
+    { ...base, name: 'Retail', store: true, aliases: ['E-G.S', 'Epic'],
+      rules: [{ role: 'store', alias: 'ABC', platformId: 'console' }] },
+  ];
+  mockApi(request => {
+    assert.equal(new URL(request.url).pathname, '/api/platforms');
+    return Response.json({ entries });
+  });
+  async function choices(command, name, value = '') {
+    const target = get(command);
+    assert.equal(target.data.toJSON().options.find(option => option.name === name).autocomplete, true);
+    const result = await target.autocomplete({ options: { getFocused: () => ({ name, value }) },
+      respond: async values => values });
+    return result.map(item => item.value);
+  }
+  assert.deepEqual(await choices('randomgame', 'platform'), ['Station', 'Console']);
+  assert.deepEqual(await choices('sharedgame', 'store'), ['Retail', 'Console']);
+  assert.deepEqual(await choices('sharedgame', 'store', 'abc'), ['Console']);
+  assert.deepEqual(await choices('sharedgame', 'store', 'EGS'), ['Retail']);
+  entries.at(-1).name = 'Renamed';
+  assert.deepEqual(await choices('sharedgame', 'store', 'egs'), ['Renamed']);
+  entries.at(-1).aliases = [];
+  assert.deepEqual(await choices('sharedgame', 'store', 'EGS'), []);
+  entries.length = 0;
+  assert.deepEqual(await choices('randomgame', 'platform'), []);
+  entries.push(...Array.from({ length: 30 }, (_, i) => ({ ...base, name: 'Store' + i, store: true })));
+  assert.equal((await choices('sharedgame', 'store')).length, 25);
 });
 
 test('randomgame forwards filters and can display long Steam metadata', async () => {
@@ -625,6 +662,29 @@ test('ping stays local and health differentiates a ready API, Mongo outage, and 
   assert.match((await run(get('check-health'))).embed.fields.find(field => field.name.includes('Error')).value, /Connection timeout/);
 });
 
+test('game embeds follow resolved labels and listings even when a configured list is empty', async () => {
+  const game = { ...lookup, librarySource: 'Xbox', storefronts: [{ name: 'Legacy', url: 'https://example.org/old' }],
+    listings: [
+      { store: { storeId: 'custom', name: 'Configured', url: 'https://example.org/1' } },
+      { store: { storeId: 'steam', name: 'Renamed', url: 'https://store.steampowered.com/app/42' } },
+      { store: { storeId: 'custom', name: 'Duplicate', url: 'https://example.org/2' } },
+    ] };
+  const platformLabels = ['New system'];
+  mockApi(() => Response.json({ game, platformLabels }));
+  for (const command of ['getgame', 'randomgame']) {
+    const { embed } = await run(get(command), { appid: 42 });
+    assert.equal(embed.fields.find(field => field.name.includes('Platforms')).value, 'New system');
+    const links = embed.fields.at(-1).value;
+    assert.match(links, /Configured.*Renamed/);
+    assert.doesNotMatch(links, /Legacy|Duplicate|Steam|Xbox/);
+  }
+  game.listings = [];
+  platformLabels.length = 0;
+  const { embed } = await run(get('randomgame'));
+  assert.equal(embed.fields.find(field => field.name.includes('Platforms')).value, 'Unknown');
+  assert.ok(embed.fields.every(field => field.name !== 'Storefronts'));
+});
+
 test('game embeds keep public base paths, bound storefront links, and omit unsafe or duplicate links', async t => {
   const { env } = await import('../dist/config.js');
   const original = env.NERDHUB_PUBLIC_URL;
@@ -633,8 +693,10 @@ test('game embeds keep public base paths, bound storefront links, and omit unsaf
   const game = {
     ...lookup,
     shortDescription: 'd'.repeat(5000),
+    listings: undefined,
     headerImage: '/api/Games/by-id/123/cover',
     storefronts: [
+      { name: 'Steam', url: 'https://store.steampowered.com/app/42', priority: 0 },
       { name: 'Steam', url: 'https://example.org/duplicate', priority: 0 },
       { name: 'GOG', url: 'https://www.gog.com/game/moonbase', priority: 2 },
       { name: 'Broken', url: 'javascript:alert(1)', priority: 3 },
