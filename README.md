@@ -28,7 +28,7 @@ The bot replies through [Discord interaction webhooks](https://docs.discord.com/
 | `/bracket winner bracket:… match:… winner:…` | Records a winner for a ready matchup. | **Manage Server** | None |
 | `/find-quote search:…` | Privately searches the current server’s quotes by text, speaker or submitter. | None | None |
 | `/random-quote` | Shows a random saved quote from this server. | None | None |
-| `/quote-of-the-day` | Shows this server’s daily quote. | None | None |
+| `/quote-of-the-day` | Shows this server’s daily quote. | None | Optional **Attach Files** for a scenic poster. |
 | `/quote-status` | Privately shows the server's monitoring configuration. | **Administrator** | None |
 | `/set-quote-channel channel:…` | Privately configures one text channel or category. | **Administrator** | None to configure. See [Quote Capture](#quote-capture) to collect messages. |
 
@@ -64,6 +64,12 @@ In **Game Night**, select players, systems and constraints. Save up to five matc
 The bot reads the roster through `Guilds`, `GuildVoiceStates` and `GuildMembers`. It does not join voice or need **Speak**. **Connect** lets Discord accept a move to a destination. It cannot make a disconnected person join a call. NerdHub checks access and channel capacity again before moving players. [Discord's member move requirements](https://docs.discord.com/developers/resources/guild#modify-guild-member)
 
 Check both category and channel overrides for the bot, caller and players. Denying **View Channel** hides the channel, and denying **Connect** can suppress other voice permissions. Grant **Connect** in the source too if it doubles as a destination or a deny prevents moves. [Discord's implicit permissions](https://docs.discord.com/developers/topics/permissions#implicit-permissions)
+
+### Quote of the Day
+
+Each server draws from its own active quotes without repeats until its rotation is exhausted. The first request after midnight UTC starts a new day. Archiving or deleting the pick replaces it on the next request.
+
+Grant the bot [**Attach Files**](https://docs.discord.com/developers/topics/permissions#permissions-bitwise-permission-flags) in channels where you want an illustrated reply. The existing command always includes a readable text embed. NerdHub renders the artwork locally, with no additional keys or scheduled messages. If permissions are missing, the artwork cannot fit the words or the poster service takes longer than 1.5 seconds, the bot sends the text alone. It checks for a changed quote before attaching any image. Existing Discord replies remain unchanged after edits.
 
 ### Quote Capture
 
