@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, mock, test } from 'node:test';
 import { Events, GatewayIntentBits } from 'discord.js';
 import { mockApi, mockInteraction } from './support.mjs';
 
 const { createClient } = await import('../dist/client.js');
+const { discoverCommands, loadCommands } = await import('../dist/handlers/commandLoader.js');
 const { loadEvents } = await import('../dist/handlers/eventLoader.js');
 const { default: interactionEvent } = await import('../dist/events/interactionCreate.js');
 const { apiFetch } = await import('../dist/lib/api.js');
@@ -118,9 +122,62 @@ test('invalid startup configuration exits before connecting', () => {
   assert.match(result.stderr, /API_URL_INTERNAL/);
 });
 
+function readPublicUrl(value) {
+  const env = { ...process.env };
+  if (value === undefined) delete env.NERDHUB_PUBLIC_URL;
+  else env.NERDHUB_PUBLIC_URL = value;
+  const script = "import { env } from './dist/config.js'; console.log(JSON.stringify(env.NERDHUB_PUBLIC_URL ?? null))";
+  return spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', env, timeout: 10_000 });
+}
+
+test('startup treats a blank Compose public URL as omitted and preserves HTTP(S) base paths', () => {
+  for (const value of [undefined, '', '  ', 'http://localhost:5173', 'https://hub.example.org/nerdhub/']) {
+    const result = readPublicUrl(value);
+    assert.equal(result.status, 0, result.stderr || result.error?.message);
+    assert.equal(JSON.parse(result.stdout), value?.trim() || null);
+  }
+});
+
+test('invalid public URLs produce a configuration error without a URL exception or leaked credentials', () => {
+  for (const value of ['not-a-url', 'ftp://hub.example.org', 'https://member:secret@hub.example.org',
+    'https://hub.example.org?x=1', 'https://hub.example.org/#games', 'https://hub.example.org/?', 'https://hub.example.org/#']) {
+    const result = readPublicUrl(value);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Invalid environment variables:\s+- NERDHUB_PUBLIC_URL:/);
+    assert.doesNotMatch(result.stderr, /TypeError|secret/);
+  }
+});
+
+test('discovery rejects empty or malformed registries and names both sources of duplicate commands', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'nerdhub-commands-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  writeFileSync(join(root, 'package.json'), '{"type":"module"}');
+  mkdirSync(join(root, 'first'));
+  mkdirSync(join(root, 'second'));
+  writeFileSync(join(root, 'first', 'ping.d.ts'), 'ignored declaration');
+  await assert.rejects(discoverCommands(root), /No slash commands found/);
+
+  const ping = new URL('../dist/commands/utility/ping.js', import.meta.url);
+  const fixture = `export { default } from '${ping.href}';`;
+  writeFileSync(join(root, 'first', 'ping.js'), fixture);
+  const [found] = await discoverCommands(root);
+  assert.equal(found.definition.name, 'ping');
+  assert.equal(found.filePath, join(root, 'first', 'ping.js'));
+  writeFileSync(join(root, 'second', 'broken.js'), 'export default { data: {}, execute: false };');
+  await assert.rejects(discoverCommands(root), /Invalid slash command .*broken\.js/);
+  rmSync(join(root, 'second', 'broken.js'));
+  writeFileSync(join(root, 'second', 'copy.js'), fixture);
+  await assert.rejects(discoverCommands(root), error => {
+    assert.match(error.message, /Duplicate command \/ping/);
+    assert.match(error.message, /ping\.js/);
+    assert.match(error.message, /copy\.js/);
+    return true;
+  });
+});
+
 for (const script of ['deploy', 'delete']) {
   for (const [guild, suffix] of [[[], '/applications/100/commands'], [['200'], '/applications/100/guilds/200/commands']]) {
-    test(`${script} command CLI uses the ${guild.length ? 'guild' : 'global'} Discord route with the expected body`, () => {
+    test(`${script} command CLI uses the ${guild.length ? 'guild' : 'global'} Discord route with the expected body`, async t => {
       const result = spawnSync(process.execPath,
         ['--import', './tests/mock-discord-rest.mjs', `dist/${script}-commands.js`, '100', ...guild],
         { encoding: 'utf8', env: process.env, timeout: 10_000 });
@@ -129,10 +186,11 @@ for (const script of ['deploy', 'delete']) {
       assert.equal(route, suffix);
       if (script === 'delete') assert.deepEqual(body, []);
       else {
-        assert.equal(body.length, 12);
-        assert.ok(body.some(command => command.name === 'shortlist'));
-        assert.ok(body.some(command => command.name === 'find-quote'));
-        assert.ok(body.some(command => command.name === 'set-quote-channel'));
+        const client = createClient();
+        t.after(() => client.destroy());
+        await loadCommands(client);
+        const definitions = client.commands.map(command => command.data.toJSON());
+        assert.deepEqual(body, JSON.parse(JSON.stringify(definitions)));
       }
     });
   }

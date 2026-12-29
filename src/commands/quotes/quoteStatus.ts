@@ -1,6 +1,7 @@
 import { apiFetch } from '../../lib/api.js';
+import { describeQuoteCategory, readQuoteConfig } from '../../lib/quote-monitoring.js';
 import { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, ChannelType, MessageFlags } from 'discord.js';
-import type { ChatInputCommandInteraction, CategoryChannel } from 'discord.js';
+import type { ChatInputCommandInteraction } from 'discord.js';
 import type { Command } from '../../types.js';
 import { logger } from '../../utils/logger.js';
 
@@ -22,39 +23,25 @@ const command: Command = {
       const response = await apiFetch(`/api/QuoteCategories/guild/${interaction.guild.id}`);
 
       if (response.ok) {
-        const config = await response.json() as {
-          categoryName: string;
-          channelType?: "single" | "category" | null;
-          categoryId: string;
-          updatedAt: string;
-        };
-
-        const isCategory = (config.channelType ?? (config.categoryName.startsWith('#') ? 'single' : 'category')) === 'category';
+        const config = await readQuoteConfig(response);
+        const isCategory = config.type === 'category';
 
         let description: string;
-        const cached = interaction.guild.channels.cache.get(config.categoryId);
+        const cached = interaction.guild.channels.cache.get(config.id);
 
-        if (cached) {
-          if (isCategory) {
-            const category = cached as CategoryChannel;
-            const textChannels = category.children.cache.filter(
-              (ch: { type: number }) => ch.type === ChannelType.GuildText,
-            );
-            const channelList =
-              textChannels.size > 0
-                ? `\n\n**Monitoring channels:**\n${textChannels.map((ch: { name: string }) => `\u2022 #${ch.name}`).join('\n')}`
-                : '\n\n*No text channels found in this category.*';
-
-            description = `📁 **Category Mode**\nMonitoring all text channels in **${category.name}**${channelList}`;
-          } else {
-            description = `📝 **Single Channel Mode**\nMonitoring quotes in <#${config.categoryId}>`;
-          }
+        if (isCategory && cached?.type === ChannelType.GuildCategory) {
+          description = describeQuoteCategory(
+            `\u{1f4c1} **Category Mode**\nMonitoring all text channels in **${cached.name}**`,
+            cached,
+          );
+        } else if (!isCategory && cached) {
+          description = `\u{1f4dd} **Single Channel Mode**\nMonitoring quotes in <#${config.id}>`;
         } else {
-          description = `❌ **${isCategory ? 'Category' : 'Channel'} Not Found**\nThe configured ${isCategory ? 'category' : 'channel'} (ID: ${config.categoryId}) no longer exists.`;
+          description = `\u274c **${isCategory ? 'Category' : 'Channel'} Not Found**\nThe configured ${isCategory ? 'category' : 'channel'} (ID: ${config.id}) no longer exists.`;
         }
 
         const embed = new EmbedBuilder()
-          .setTitle('📊 Quote Monitoring Status')
+          .setTitle('\u{1f4ca} Quote Monitoring Status')
           .setDescription(description)
           .setColor(0x0099ff)
           .setFooter({ text: `Last updated: ${new Date(config.updatedAt).toLocaleString()}` });
@@ -62,8 +49,10 @@ const command: Command = {
         await interaction.editReply({ embeds: [embed] });
       } else if (response.status === 404) {
         const embed = new EmbedBuilder()
-          .setTitle('📊 Quote Monitoring Status')
-          .setDescription('❌ **No Configuration Found**\n\nQuote monitoring is not currently set up. Use `/set-quote-channel` to configure it.')
+          .setTitle('\u{1f4ca} Quote Monitoring Status')
+          .setDescription(
+            '\u274c **No Configuration Found**\n\nQuote monitoring is not currently set up. Use `/set-quote-channel` to configure it.',
+          )
           .setColor(0xff9900);
 
         await interaction.editReply({ embeds: [embed] });
@@ -74,7 +63,7 @@ const command: Command = {
       logger.error({ error }, 'Error checking quote status');
 
       const embed = new EmbedBuilder()
-        .setTitle('❌ Error')
+        .setTitle('\u274c Error')
         .setDescription('Failed to check quote monitoring status. Please try again.')
         .setColor(0xff0000);
 

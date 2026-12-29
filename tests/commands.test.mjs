@@ -297,7 +297,7 @@ function member(name, user = {}) {
   return { displayName: name, user: { username: name, bot: false, ...user } };
 }
 
-function voiceSplitFixture(playerCount, { sourceIsA = false, denyBot = false } = {}) {
+function voiceSplitFixture(playerCount, { sourceIsA = false, denyBot = false, playerId = String } = {}) {
   const moves = [];
   const guild = {
     id: 'guild',
@@ -316,7 +316,7 @@ function voiceSplitFixture(playerCount, { sourceIsA = false, denyBot = false } =
   const c = voice('103', 'Gaming C');
   const source = sourceIsA ? a : voice('104', 'Lounge');
   for (let index = 1; index <= playerCount; index++) {
-    const id = String(index);
+    const id = playerId(index);
     const player = { id, ...member(`Player ${index}`), voice: {
       channelId: source.id,
       async setChannel(destination) {
@@ -578,6 +578,35 @@ test('sharedgame team mode uses only players in voice, balances both rosters, an
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+for (const move of [false, true]) {
+  test(`sharedgame ${move ? 'move preview' : 'shuffle'} includes all players at 4096 characters and stops privately at 4097`, async () => {
+    // With 170 players, using 14 shorter IDs fits exactly. The preview also includes two channel mentions.
+    const shortIds = move ? 32 : 14;
+    for (const extra of [0, 1]) {
+      const fixture = voiceSplitFixture(170, {
+        playerId: i => String((i <= shortIds - extra ? 10n ** 17n : 10n ** 18n) + BigInt(i)),
+      });
+      const { calls } = move
+        ? await runVoiceSplit(fixture, { mode: 'teams' }, [{ customId: 'sharedgame:move' }])
+        : await run(get('sharedgame'), { mode: 'teams', channel: fixture.source, blacklist: 'spectator' });
+      assert.equal(calls[0].value.flags, MessageFlags.Ephemeral);
+      if (extra) {
+        assert.deepEqual(calls.map(call => call.type), ['defer', 'edit']);
+        assert.match(calls[1].value.content, /team list is too long.*blacklist.*smaller channel/);
+        assert.deepEqual(calls[1].value.embeds, []);
+        assert.deepEqual(calls[1].value.components, []);
+        assert.deepEqual(fixture.moves, []);
+      } else {
+        assert.equal(calls.at(-1).type, 'followUp');
+        const { description } = calls.at(-1).value.embeds[0];
+        assert.equal(description.length, 4096);
+        assert.equal(new Set(description.match(/<@\d+>/g)).size, 170);
+        assert.equal(fixture.moves.length, move ? 170 : 0);
+      }
+    }
+  });
+}
+
 test('sharedgame team mode validates the override against the filtered roster', async () => {
   const voice = { ...readable, type: ChannelType.GuildVoice, name: 'Lounge', members: new Map([
     ['1', member('Alice')], ['2', member('Bob')], ['3', member('Spectator')],
@@ -638,6 +667,70 @@ test('set-quote-channel validates channel type and lists only text children for 
   assert.match(embed.title, /Category Set/);
   assert.match(embed.description, /#quotes/);
   assert.doesNotMatch(embed.description, /voice chat/);
+});
+
+for (const count of [0, 1, 45]) {
+  test(`quote confirmation and status show whole channel names and any remaining count for ${count} text channels`, async () => {
+    const names = Array.from({ length: count }, (_, i) => `channel-${i}`.padEnd(92, 'x'));
+    const children = new Collection(names.map(name => [name, { name, type: ChannelType.GuildText }]));
+    children.set('voice', { name: 'voice-chat', type: ChannelType.GuildVoice });
+    const channel = { id: '20', name: 'Archive', type: ChannelType.GuildCategory, children: { cache: children } };
+    const guild = { id: '100', channels: { cache: new Collection([[channel.id, channel]]) } };
+    const admin = { guild, memberPermissions: { has: flag => flag === PermissionFlagsBits.Administrator } };
+    const methods = [];
+    let saved;
+    mockApi(async request => {
+      methods.push(request.method);
+      if (request.method === 'POST') saved = await request.json();
+      return Response.json({ ...saved, updatedAt: '2024-01-01' });
+    });
+
+    const confirmation = await run(get('set-quote-channel'), { channel }, admin);
+    const status = await run(get('quote-status'), {}, admin);
+    assert.deepEqual(methods, ['POST', 'GET']);
+    assert.match(confirmation.embed.title, /Category Set/);
+    assert.match(status.embed.title, /Monitoring Status/);
+    for (const { embed: { description } } of [confirmation, status]) {
+      assert.ok(description.length <= 4096);
+      assert.match(description, /Archive/);
+      assert.doesNotMatch(description, /voice-chat/);
+      if (!count) {
+        assert.match(description, /No text channels/);
+        continue;
+      }
+      const listed = [...description.matchAll(/^\u2022 #(.+)$/gm)].map(match => match[1]);
+      assert.ok(listed.length > 0);
+      assert.deepEqual(listed, names.slice(0, listed.length));
+      if (count === 1) assert.doesNotMatch(description, /more$/);
+      else {
+        assert.ok(listed.length < count);
+        assert.ok(description.endsWith(`and ${count - listed.length} more`));
+      }
+    }
+  });
+}
+
+test('quote monitoring reports a failed save and does not retry it', async () => {
+  const channel = { id: '20', name: 'quotes', type: ChannelType.GuildText };
+  const admin = { guild: { id: '100' }, memberPermissions: { has: () => true } };
+  const fetch = mockApi(() => fail(503));
+  const { embed } = await run(get('set-quote-channel'), { channel }, admin);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.match(embed.description, /Failed to set quote monitoring/);
+});
+
+test('a rejected confirmation embed falls back to a saved message without repeating the POST', async () => {
+  const channel = { id: '20', name: 'quotes', type: ChannelType.GuildText };
+  const admin = { guild: { id: '100' }, memberPermissions: { has: () => true } };
+  const fetch = mockApi(() => Response.json({}));
+  const { interaction, calls } = mockInteraction({ channel }, admin);
+  const edit = mock.method(interaction, 'editReply');
+  edit.mock.mockImplementationOnce(async () => { throw new Error('Rejected embed'); });
+  await get('set-quote-channel').execute(interaction);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.equal(fetch.mock.calls[0].arguments[1].method, 'POST');
+  assert.equal(edit.mock.callCount(), 2);
+  assert.match(calls.at(-1).value, /Quote monitoring was saved/);
 });
 
 test('ping stays local and health differentiates a ready API, Mongo outage, and connection timeout', async () => {

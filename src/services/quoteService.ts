@@ -1,7 +1,8 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { apiFetch } from '../lib/api.js';
+import { readQuoteConfig } from '../lib/quote-monitoring.js';
 import { parseQuote } from '../lib/quote-text.js';
-import type { Message } from 'discord.js';
+import { ChannelType, type Message } from 'discord.js';
 import type { QuoteConfig } from '../types.js';
 import { logger } from '../utils/logger.js';
 
@@ -16,16 +17,7 @@ async function fetchQuoteMonitoringConfig(guildId: string): Promise<QuoteConfig 
   const response = await requestWithRetry(`/api/QuoteCategories/guild/${guildId}`);
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(`Quote configuration returned ${response.status}`);
-  const config = await response.json() as {
-    categoryId: string;
-    categoryName: string;
-    channelType?: QuoteConfig['type'] | null;
-  };
-  return {
-    type: config.channelType ?? (config.categoryName.startsWith('#') ? 'single' : 'category'),
-    id: config.categoryId,
-    name: config.categoryName,
-  };
+  return readQuoteConfig(response);
 }
 
 function loadQuoteMonitoringConfig(guildId: string): Promise<QuoteConfig | null> {
@@ -52,7 +44,7 @@ function shouldMonitorMessage(message: Message, config: QuoteConfig | null): boo
     return false;
   }
 
-  return message.channel.parent?.id === config.id && message.channel.type === 0;
+  return message.channel.parent?.id === config.id && message.channel.type === ChannelType.GuildText;
 }
 
 // Retain only a bounded number of messages. A negative configuration response
@@ -83,7 +75,7 @@ export async function handleQuoteMessage(message: Message): Promise<void> {
     logger.error(context, 'Quote queue full, capture skipped');
     return;
   }
-  if (running >= 6) await new Promise<void>(resolve => pending.push(resolve));
+  if (running >= 6) await new Promise<void>((resolve) => pending.push(resolve));
   else running++;
   let stage = 'configuration';
   try {
@@ -94,7 +86,8 @@ export async function handleQuoteMessage(message: Message): Promise<void> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        ...parsedQuote, guildId,
+        ...parsedQuote,
+        guildId,
         submitter: message.author.displayName || message.author.username,
         discordUserId: message.author.id,
         channelId: message.channelId,

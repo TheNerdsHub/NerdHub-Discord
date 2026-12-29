@@ -10,7 +10,7 @@ import {
   channelMention,
   userMention,
 } from 'discord.js';
-import type { ChatInputCommandInteraction, Guild, Message, VoiceChannel } from 'discord.js';
+import type { ChatInputCommandInteraction, Message, VoiceChannel } from 'discord.js';
 import { logger } from '../utils/logger.js';
 import { publishSharedResult } from './shared-reply.js';
 
@@ -23,6 +23,23 @@ interface VoiceGroup {
   channel: VoiceChannel;
   players: string[];
   label: string;
+}
+
+// A roster must show every player, especially before anyone confirms a move.
+export async function prepareTeamEmbed(
+  interaction: ChatInputCommandInteraction,
+  title: string,
+  description: string,
+): Promise<EmbedBuilder | null> {
+  if (description.length > 4096) {
+    await interaction.editReply({
+      content: 'The team list is too long to show. Exclude spectators with `blacklist` or choose a smaller channel.',
+      embeds: [],
+      components: [],
+    });
+    return null;
+  }
+  return new EmbedBuilder().setTitle(title).setDescription(description).setColor(0x00ff00);
 }
 
 export function shufflePlayers(players: string[]): void {
@@ -68,11 +85,12 @@ export async function pickSplitGame(
 }
 
 function checkMovePermissions(
-  guild: Guild,
-  invokerId: string,
   source: VoiceChannel,
+  invokerId: string,
   groups: VoiceGroup[],
+  roster = source.members,
 ): string | null {
+  const { guild } = source;
   const invoker = guild.members.cache.get(invokerId);
   const bot = guild.members.me;
   const sourcePermissions = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.MoveMembers];
@@ -97,7 +115,7 @@ function checkMovePermissions(
     if (channel.userLimit && new Set([...channel.members.keys(), ...players]).size > channel.userLimit)
       return `There isn’t room for the whole group in ${channelMention(channel.id)}.`;
     for (const id of players) {
-      const player = source.members.get(id);
+      const player = roster.get(id);
       if (
         player &&
         !channel.permissionsFor(player)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.Connect])
@@ -116,9 +134,11 @@ async function moveGroups(
   const guild = source.guild;
   if (activeMoves.has(guild.id))
     return { success: false, content: 'A voice move is already running. Try again after it finishes.' };
-  const permissionsError = checkMovePermissions(guild, interaction.user.id, source, groups);
+  // Discord.js rebuilds the roster on every access. Refresh it once after confirmation.
+  const roster = source.members;
+  const permissionsError = checkMovePermissions(source, interaction.user.id, groups, roster);
   if (permissionsError) return { success: false, content: permissionsError };
-  if (groups.some(({ players }) => players.some((id) => !source.members.has(id))))
+  if (groups.some(({ players }) => players.some((id) => !roster.has(id))))
     return {
       success: false,
       content: 'The voice roster changed before confirmation. Run /sharedgame again to build a fresh split.',
@@ -136,7 +156,8 @@ async function moveGroups(
       }
       const arrivals: string[] = [];
       for (const id of players) {
-        const member = source.members.get(id);
+        // GuildMember.voice reads the live voice state, including changes during earlier moves.
+        const member = roster.get(id);
         const full =
           channel.userLimit && new Set([...channel.members.keys(), ...arrivals, id]).size > channel.userLimit;
         if (
@@ -182,12 +203,10 @@ export async function confirmVoiceSplit(
         `**${label} (${players.length}) → ${channelMention(channel.id)}**\n${players.map(userMention).join(', ')}`,
     )
     .join('\n\n');
-  const embed = new EmbedBuilder()
-    .setTitle(title)
-    .setDescription(note ? `${description}\n\n${note}` : description)
-    .setColor(0x00ff00);
+  const embed = await prepareTeamEmbed(interaction, title, note ? `${description}\n\n${note}` : description);
+  if (!embed) return;
   const allowedMentions = { parse: [] as const };
-  const permissionsError = checkMovePermissions(source.guild, interaction.user.id, source, groups);
+  const permissionsError = checkMovePermissions(source, interaction.user.id, groups);
   if (permissionsError) {
     await interaction.editReply({ content: permissionsError, embeds: [embed], components: [], allowedMentions });
     return;

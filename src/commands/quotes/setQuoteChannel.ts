@@ -1,7 +1,8 @@
 import { invalidateQuoteMonitoringConfig } from '../../services/quoteService.js';
 import { apiFetch } from '../../lib/api.js';
+import { describeQuoteCategory } from '../../lib/quote-monitoring.js';
 import { SlashCommandBuilder, EmbedBuilder, PermissionFlagsBits, ChannelType, MessageFlags } from 'discord.js';
-import type { ChatInputCommandInteraction, CategoryChannel } from 'discord.js';
+import type { ChatInputCommandInteraction } from 'discord.js';
 import type { Command } from '../../types.js';
 import { logger } from '../../utils/logger.js';
 
@@ -10,10 +11,7 @@ const command: Command = {
     .setName('set-quote-channel')
     .setDescription('Set a single channel or category to monitor for quotes.')
     .addChannelOption((option) =>
-      option
-        .setName('channel')
-        .setDescription('Text channel or category to monitor for quotes')
-        .setRequired(true),
+      option.setName('channel').setDescription('Text channel or category to monitor for quotes').setRequired(true),
     )
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
@@ -47,46 +45,34 @@ const command: Command = {
         body: JSON.stringify(body),
       });
 
-      if (response.ok) {
-        invalidateQuoteMonitoringConfig(interaction.guild.id);
-        let description: string;
-        let title: string;
-
-        if (isCategory) {
-          const category = channel as CategoryChannel;
-          const textChannels = category.children.cache.filter(
-            (ch: { type: number }) => ch.type === ChannelType.GuildText,
-          );
-          const channelList =
-            textChannels.size > 0
-              ? `\n\n**Monitoring channels:**\n${textChannels.map((ch: { name: string }) => `\u2022 #${ch.name}`).join('\n')}`
-              : '\n\n*No text channels found in this category.*';
-
-          description = `Quote monitoring is now active in all text channels within **${channel.name}**${channelList}`;
-          title = '✅ Quote Category Set';
-        } else {
-          description = `Quote monitoring is now active in ${channel}`;
-          title = '✅ Quote Channel Set';
-        }
-
-        const embed = new EmbedBuilder()
-          .setTitle(title)
-          .setDescription(description)
-          .setColor(0x00ff00);
-
-        await interaction.editReply({ embeds: [embed] });
-      } else {
-        throw new Error(`Failed to save: ${response.statusText}`);
-      }
+      if (!response.ok) throw new Error(`Failed to save: ${response.status}`);
     } catch (error) {
       logger.error({ error }, 'Error setting quote channel/category');
 
       const embed = new EmbedBuilder()
-        .setTitle('❌ Error')
+        .setTitle('\u274c Error')
         .setDescription('Failed to set quote monitoring. Please try again.')
         .setColor(0xff0000);
 
       await interaction.editReply({ embeds: [embed] });
+      return;
+    }
+
+    invalidateQuoteMonitoringConfig(interaction.guild.id);
+    try {
+      const intro = isCategory
+        ? `Quote monitoring is now active in all text channels within **${channel.name}**`
+        : `Quote monitoring is now active in <#${channel.id}>`;
+      const description = isCategory && 'children' in channel ? describeQuoteCategory(intro, channel) : intro;
+      const embed = new EmbedBuilder()
+        .setTitle(isCategory ? '\u2705 Quote Category Set' : '\u2705 Quote Channel Set')
+        .setDescription(description)
+        .setColor(0x00ff00);
+
+      await interaction.editReply({ embeds: [embed] });
+    } catch (error) {
+      logger.warn({ error }, 'Quote monitoring saved, confirmation embed failed');
+      await interaction.editReply('Quote monitoring was saved. Use `/quote-status` to check the settings.');
     }
   },
 };

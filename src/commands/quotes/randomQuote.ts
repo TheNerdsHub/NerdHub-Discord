@@ -6,9 +6,7 @@ import type { Command } from '../../types.js';
 import { logger } from '../../utils/logger.js';
 
 const command: Command = {
-  data: new SlashCommandBuilder()
-    .setName('random-quote')
-    .setDescription('Get a random quote from the collection.'),
+  data: new SlashCommandBuilder().setName('random-quote').setDescription('Get a random quote from the collection.'),
 
   async execute(interaction: ChatInputCommandInteraction): Promise<void> {
     if (!interaction.guild) {
@@ -29,7 +27,7 @@ const command: Command = {
         throw new Error(`Failed to fetch quote: ${response.statusText}`);
       }
 
-      const quote = await response.json() as {
+      const quote = (await response.json()) as {
         quoteText: string;
         quotedPersons: string[];
         submitter: string;
@@ -37,12 +35,16 @@ const command: Command = {
       };
 
       const embed = new EmbedBuilder()
-        .setTitle('🎲 Random Quote')
+        .setTitle('\u{1f3b2} Random Quote')
         .setDescription(quoteDescription(quote.quoteText))
         .addFields(
-          { name: '🗣️ Quoted Person(s)', value: quote.quotedPersons.join(', ').slice(0, 512) || 'Unknown', inline: true },
-          { name: '📝 Submitted by', value: quote.submitter.slice(0, 512) || 'Unknown', inline: true },
-          { name: '📅 Date', value: new Date(quote.timestamp).toLocaleDateString(), inline: true },
+          {
+            name: '\u{1f5e3}\ufe0f Quoted Person(s)',
+            value: quote.quotedPersons.join(', ').slice(0, 512) || 'Unknown',
+            inline: true,
+          },
+          { name: '\u{1f4dd} Submitted by', value: quote.submitter.slice(0, 512) || 'Unknown', inline: true },
+          { name: '\u{1f4c5} Date', value: new Date(quote.timestamp).toLocaleDateString(), inline: true },
         )
         .setColor(0x0099ff)
         .setFooter({ text: 'NerdHub Quotes' })

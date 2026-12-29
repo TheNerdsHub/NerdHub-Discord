@@ -8,7 +8,6 @@ import {
   ActionRowBuilder,
   SlashCommandBuilder,
   ChannelType,
-  EmbedBuilder,
   MessageFlags,
   StringSelectMenuBuilder,
   userMention,
@@ -20,6 +19,7 @@ import {
   confirmVoiceSplit,
   gamePicker,
   pickSplitGame,
+  prepareTeamEmbed,
   shufflePlayers,
   splitRemainingPlayers,
 } from '../../lib/voice-split.js';
@@ -73,7 +73,9 @@ const command: Command = {
         ),
     )
     .addStringOption((option) =>
-      option.setName('unverified').setDescription('Include shared games with unknown multiplayer support (use with Include mods)')
+      option
+        .setName('unverified')
+        .setDescription('Include shared games with unknown multiplayer support (use with Include mods)')
         .addChoices({ name: 'Include unverified games', value: 'include' }),
     )
     .addStringOption((option) =>
@@ -170,11 +172,8 @@ const command: Command = {
           `**Team 1 (${team1.length})**\n${team1.join(', ')}`,
           `**Team 2 (${team2.length})**\n${team2.join(', ')}`,
         ].join('\n\n');
-        const embed = new EmbedBuilder()
-          .setTitle(`Teams in ${searchContext}`)
-          .setDescription(description)
-          .setColor(0x00ff00);
-        await publishSharedResult(interaction, embed);
+        const embed = await prepareTeamEmbed(interaction, `Teams in ${searchContext}`, description);
+        if (embed) await publishSharedResult(interaction, embed);
         return;
       }
 

@@ -36,4 +36,4 @@ jobs:
             exit 0
           fi
           gh workflow run app-image.yml --repo TheNerdsHub/NerdHub-Docker --ref main \
-            -f backend_ref=main -f frontend_ref=main -f discord_ref=main
+            -f backend_ref=main -f frontend_ref=main -f discord_ref="$GITHUB_SHA" -f require_current=true

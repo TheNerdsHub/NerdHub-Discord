@@ -1,87 +1,16 @@
-# NerdHub-Discord
+# NerdHub Discord
 
-Discord bot for the NerdHub application. Built with Discord.js v14, TypeScript, ESM.
+The Discord.js v14 gateway bot uses strict TypeScript, ESM and Node 26. The [command reference](https://github.com/TheNerdsHub/NerdHub-Docker/wiki/Discord-commands) and [README](README.md) cover member actions, setup and permissions.
 
-## Tech Stack
-- **Runtime:** Node.js 22+
-- **Language:** TypeScript (strict mode, `verbatimModuleSyntax`, `exactOptionalPropertyTypes`)
-- **Framework:** Discord.js v14 (slash commands, gateway intents)
-- **Validation:** Zod (env config)
-- **Logging:** Pino (structured JSON)
-- **Build:** `tsc` → `dist/`
-- **Dev:** `tsx watch` (hot reload)
-- **Format/Lint:** Prettier + ESLint (flat config, strict type-checked)
+## Develop and test
 
-## Project Structure
-```
-src/
-  index.ts              — Entry point
-  client.ts             — Client creation + intents
-  config.ts             — Zod-validated env vars
-  types.ts              — Shared interfaces
-  deploy-commands.ts    — Register slash commands
-  delete-commands.ts    — Unregister slash commands
-  handlers/
-    commandLoader.ts    — Dynamic command loading
-    eventLoader.ts      — Event auto-registration
-  events/
-    ready.ts            — On ready
-    interactionCreate.ts— Slash command handler
-    messageCreate.ts    — Message-based quote detection
-  commands/
-    games/
-      getGame.ts        — Fetch game by appid/name
-      randomGame.ts     — Random game with filters
-      sharedGame.ts     — Game shared among users
-    quotes/
-      randomQuote.ts    — Random quote
-      quoteOfTheDay.ts  — Daily quote
-      quoteStatus.ts    — Show quote monitoring config
-      setQuoteChannel.ts— Configure quote monitoring
-    utility/
-      checkHealth.ts    — Bot health check
-  services/
-    quoteService.ts     — Quote parsing + monitoring
-  utils/
-    logger.ts           — Pino logger
-  lib/
-    cooldowns.ts        — Per-user-per-command cooldowns
-```
+- Install with `npm ci`. Run `npm run typecheck`, `npm run lint` and `npm test`. The tests compile with `tsc` and exercise `dist/` using mocks. Edit `src/` and the tests, leaving generated output alone.
+- `npm run format` rewrites source using Prettier. `npm run build` compiles, `npm run dev` starts a watched gateway client and `npm start` runs the compiled client.
+- Use the sibling `NerdHub-Docker` integration suite for the API contract and offline bot smoke test. Live gateway starts, registrations, message imports and member moves affect Discord or stored data. Keep routine verification offline.
 
-## Key Commands
-| Command | Description |
-|---------|-------------|
-| `/getgame` | Fetch a game by App ID or name |
-| `/randomgame` | Random game (filter by genre/platform) |
-| `/sharedgame` | Games shared in a channel |
-| `/random-quote` | Random quote |
-| `/quote-of-the-day` | Daily quote (gold embed) |
-| `/quote-status` | Check quote monitoring (admin) |
-| `/set-quote-channel` | Set quote monitoring target (admin) |
-| `/check-health` | Bot health + API status |
+## Code conventions
 
-## Development
-```bash
-npm run dev      # Hot-reload dev server
-npm run build    # Compile TS → dist/
-npm start        # Run compiled output
-npm run lint     # ESLint check
-npm run format   # Prettier format
-npm run typecheck # tsc --noEmit
-```
-
-## Docker
-Uses multi-stage build: compile TS → slim production image.
-```bash
-docker build -f Dockerfile.discordbot -t nerdhub-discord .
-```
-
-## Environment (via `.env`)
-See `.env.example` for all required vars. Validated at startup by Zod — missing/invalid vars cause immediate crash.
-
-## Conventions
-- Command files export a `Command`-typed default export with `data` (SlashCommandBuilder) and `execute` (async fn)
-- Event files export a default object with `name`, `once?`, and `execute`
-- Use `\uXXXX` Unicode escapes for emoji characters in TS source
-- All API calls go through `env.API_URL_INTERNAL`
-- Cooldowns: per-user-per-command via `Map` in `src/lib/cooldowns.ts`
+- Each module in `src/commands/<category>/` default-exports a `Command` with slash-command `data` and async `execute`. The runtime loader and registration share discovery. Events default-export `name`, optional `once` and `execute`. Use explicit `.js` imports and type-only imports where appropriate.
+- Validate settings in `src/config.ts` with Zod. Keep `.env.example` aligned and credentials out of logs. Use the Pino logger, per-user per-command cooldowns in `src/lib/cooldowns.ts` and `\uXXXX` escapes for emoji in TypeScript.
+- Use `apiFetch` for NerdHub requests. `API_URL_INTERNAL` targets the API on port 5172 in host development or `http://app:8080` in Compose. Build member links with `publicUrl` and handle a blank or absent `NERDHUB_PUBLIC_URL`.
+- Check caller and bot permissions, keep previews private and recheck mutable voice state before moves. Scope quote reads to the current server. Test Discord response limits and distinguish a failed write from a failed reply.

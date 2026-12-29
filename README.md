@@ -1,5 +1,7 @@
 # NerdHub-Discord
 
+[Member guide](https://github.com/TheNerdsHub/NerdHub-Docker/wiki/Member-guide) · [Full feature wiki](https://github.com/TheNerdsHub/NerdHub-Docker/wiki) · [Development notes for agents](AGENTS.md)
+
 NerdHub's Discord.js bot looks up games, finds games a group can play, sends optional private price alerts, splits voice channels into teams, runs brackets, and collects quotes. It uses the NerdHub API for game data, account links, brackets, and quotes.
 
 ## Install the Bot
@@ -63,11 +65,13 @@ In **Game Night**, select players, systems and constraints. Save up to five matc
 
 The bot reads the roster through `Guilds`, `GuildVoiceStates` and `GuildMembers`. It does not join voice or need **Speak**. **Connect** lets Discord accept a move to a destination. It cannot make a disconnected person join a call. NerdHub checks access and channel capacity again before moving players. [Discord's member move requirements](https://docs.discord.com/developers/resources/guild#modify-guild-member)
 
+If the full team list or move preview exceeds 4,096 characters, the bot asks privately for a smaller group before posting or moving anyone. Exclude spectators or choose a smaller call. It rechecks live voice state, permissions and capacity during a confirmed move.
+
 Check both category and channel overrides for the bot, caller and players. Denying **View Channel** hides the channel, and denying **Connect** can suppress other voice permissions. Grant **Connect** in the source too if it doubles as a destination or a deny prevents moves. [Discord's implicit permissions](https://docs.discord.com/developers/topics/permissions#implicit-permissions)
 
 ### Private Price Alerts
 
-Verify your Discord account in **My Profile** and set a target price in **Wishlists → Deals & Overlap**. In **Price Alerts**, check **Enable Price Alerts** and **Send Discord DMs**, then choose **Save Preferences**. Only new matches are sent. To stop DMs, clear **Send Discord DMs** and save. You keep your targets and web alerts. Disconnecting or revoking your Discord link also stops DMs. The bot sends a private digest to the linked account and never posts price alerts in a channel. If Discord blocks delivery, check your direct message permissions and linked account before enabling the option again.
+Ask an administrator to [link your Discord account](https://github.com/TheNerdsHub/NerdHub-Docker/wiki/Link-Steam-or-Discord) or request a link in **My Profile** and set a target price in **Wishlists → Deals & Overlap**. In **Price Alerts**, check **Enable Price Alerts** and **Send Discord DMs**, then choose **Save Preferences**. Only new matches are sent. To stop DMs, clear **Send Discord DMs** and save. You keep your targets and web alerts. Disconnecting or revoking your Discord link also stops DMs. The bot sends a private digest to the linked account and never posts price alerts in a channel. If Discord blocks delivery, check your direct message permissions and linked account before enabling the option again.
 
 The bot shows up to eight offers in one message, including the store, region and any sale end time. Open Price Alerts for the rest. With `NERDHUB_PUBLIC_URL` configured, the message links to `/wishlists?view=alerts` under that public base. Otherwise it gives the menu path.
 
@@ -80,6 +84,8 @@ Each server draws from its own active quotes without repeats until its rotation 
 Grant the bot [**Attach Files**](https://docs.discord.com/developers/topics/permissions#permissions-bitwise-permission-flags) in channels where you want an illustrated reply. The existing command always includes a readable text embed. NerdHub renders the artwork locally, with no additional keys or scheduled messages. If permissions are missing, the artwork cannot fit the words or the poster service takes longer than 1.5 seconds, the bot sends the text alone. It checks for a changed quote before attaching any image. Existing Discord replies remain unchanged after edits.
 
 ### Quote Capture
+
+`/quote-status` and `/set-quote-channel` list complete channel names and report how many more channels are monitored when the reply would exceed the Discord limit. A reply failure after saving will not repeat the write. Check status before trying again.
 
 Give the bot **View Channel** in the selected text channel or each monitored text channel under the selected category. The bot uses `GuildMessages` and `MessageContent` to read new messages. For the receipt reaction, add **Read Message History** and **Add Reactions** there. The quote is saved before the bot attempts the reaction. [Discord's reaction permissions](https://docs.discord.com/developers/resources/message#create-reaction)
 
@@ -127,9 +133,9 @@ Copy `.env.example` to `.env` for local development. Keep secrets out of source 
 | Setting | Purpose |
 | --- | --- |
 | `DISCORD_BOT_TOKEN` | Required Discord bot token. |
-| `API_URL_INTERNAL` | Required API origin reachable from the bot, such as `http://app:8080` in Compose. All requests, including health checks, go here. |
+| `API_URL_INTERNAL` | Required API origin reachable from the bot, such as `http://app:8080` in Compose or `http://localhost:5172` for host development. All requests, including health checks, go here. |
 | `NERDHUB_API_TOKEN` | Shared machine credential matching the backend's `Auth__DiscordApiToken`. Required for protected API operations. Compose supplies it to both services. |
-| `NERDHUB_PUBLIC_URL` | Browser-facing NerdHub base URL, such as `https://hub.example.org`. Include any deployment path prefix. Omit `/api`, credentials, query parameters and fragments. |
+| `NERDHUB_PUBLIC_URL` | Optional HTTP or HTTPS base URL members use, such as `https://hub.example.org` or `http://localhost:5173` in local Vite development. An empty value disables public links. Include any deployment path prefix. Omit `/api`, credentials, query parameters and fragments. |
 | `DISCORD_VERSION_PORT` | Optional port for the bot's version endpoint. |
 
 With `NERDHUB_PUBLIC_URL` set, the title of a `/randomgame` or `/getgame` result opens the NerdHub game page. Storefront links follow the game details. The same setting links `/bracket status` to the bracket and lets `/check-health` display the public `/api/Version/ready` URL. If omitted, game titles fall back to Steam when available, bracket links show a relative path, and health checks withhold the internal address.
@@ -146,6 +152,8 @@ npm run build
 node dist/deploy-commands.js <client-id> [guild-id]
 npm start
 ```
+
+Gateway startup and registration use the same command discovery. An empty command tree, a malformed command or a duplicate name stops loading before registration.
 
 Re-register in the same scope after command definitions change, including the new `/shortlist`, `/find-quote` and `/sharedgame` options. This also removes retired commands such as `/link-steam`. To build the Docker image, run `docker build -f Dockerfile.discordbot -t nerdhub-discord .`.
 
