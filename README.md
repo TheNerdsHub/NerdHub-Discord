@@ -1,6 +1,6 @@
 # NerdHub-Discord
 
-NerdHub's Discord.js bot looks up games, finds games a group can play, splits voice channels into teams, runs brackets, and collects quotes. It uses the NerdHub API for game data, account links, brackets, and quotes.
+NerdHub's Discord.js bot looks up games, finds games a group can play, sends optional private price alerts, splits voice channels into teams, runs brackets, and collects quotes. It uses the NerdHub API for game data, account links, brackets, and quotes.
 
 ## Install the Bot
 
@@ -64,6 +64,14 @@ In **Game Night**, select players, systems and constraints. Save up to five matc
 The bot reads the roster through `Guilds`, `GuildVoiceStates` and `GuildMembers`. It does not join voice or need **Speak**. **Connect** lets Discord accept a move to a destination. It cannot make a disconnected person join a call. NerdHub checks access and channel capacity again before moving players. [Discord's member move requirements](https://docs.discord.com/developers/resources/guild#modify-guild-member)
 
 Check both category and channel overrides for the bot, caller and players. Denying **View Channel** hides the channel, and denying **Connect** can suppress other voice permissions. Grant **Connect** in the source too if it doubles as a destination or a deny prevents moves. [Discord's implicit permissions](https://docs.discord.com/developers/topics/permissions#implicit-permissions)
+
+### Private Price Alerts
+
+Link your Discord account in NerdHub, set a target price and enable **Discord DMs** under **Wishlists → Price Alerts**. Messages are opt-in. Turn off **Discord DMs** there at any time. The bot sends a private digest to the linked account and never posts price alerts in a channel. If Discord blocks delivery, check your direct message permissions and linked account before enabling the option again.
+
+The bot shows up to eight offers in one message, including the store, region and any sale end time. Open Price Alerts for the rest. With `NERDHUB_PUBLIC_URL` configured, the message links to `/wishlists?view=alerts` under that public base. Otherwise it gives the menu path.
+
+Deploy the matching API with `NERDHUB_API_TOKEN` configured on the bot. No additional gateway intent or command registration is needed. The bot starts checking one minute after it connects. Each minute it handles up to five digests in sequence and skips overlapping checks. The API verifies the current opt-in, linked account, quiet hours and price freshness before each delivery. It handles retries and expired claims. Each message uses the API-provided nonce to reduce duplicates if an acknowledgement is lost.
 
 ### Quote of the Day
 
@@ -141,6 +149,6 @@ Re-register in the same scope after command definitions change, including the ne
 
 For the Platforms & Stores upgrade, deploy the matching API and bot, then register once in the existing scope. Verify that `/randomgame platform` and `/sharedgame store` suggest configured names when you type a name or alias. Both commands read suggestions from `GET /api/platforms`. Future changes in **Admin → Platforms & Stores** take effect without registering commands again.
 
-Run `npm run typecheck`, `npm run lint` and `npm test` before shipping. Tests build the bot and simulate interactions, API calls, quote capture and command registration without logging in to Discord.
+Run `npm run typecheck`, `npm run lint` and `npm test` before shipping. Tests build the bot and simulate interactions, API calls, private price alerts, quote capture and command registration without logging in to Discord.
 
 Production builds are paired with the unified app by [NerdHub-Docker](https://github.com/TheNerdsHub/NerdHub-Docker#publishing-and-rollout). The release suite starts the compiled bot with `--smoke-test` to validate its command set, app readiness and matching version without connecting to Discord.
