@@ -67,7 +67,7 @@ Check both category and channel overrides for the bot, caller and players. Denyi
 
 ### Private Price Alerts
 
-Link your Discord account in NerdHub, set a target price and enable **Discord DMs** under **Wishlists → Price Alerts**. Messages are opt-in. Turn off **Discord DMs** there at any time. The bot sends a private digest to the linked account and never posts price alerts in a channel. If Discord blocks delivery, check your direct message permissions and linked account before enabling the option again.
+Verify your Discord account in **My Profile** and set a target price in **Wishlists → Deals & Overlap**. In **Price Alerts**, check **Enable Price Alerts** and **Send Discord DMs**, then choose **Save Preferences**. Only new matches are sent. To stop DMs, clear **Send Discord DMs** and save. You keep your targets and web alerts. Disconnecting or revoking your Discord link also stops DMs. The bot sends a private digest to the linked account and never posts price alerts in a channel. If Discord blocks delivery, check your direct message permissions and linked account before enabling the option again.
 
 The bot shows up to eight offers in one message, including the store, region and any sale end time. Open Price Alerts for the rest. With `NERDHUB_PUBLIC_URL` configured, the message links to `/wishlists?view=alerts` under that public base. Otherwise it gives the menu path.
 
