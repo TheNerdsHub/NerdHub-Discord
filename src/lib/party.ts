@@ -21,7 +21,6 @@ export interface SharedResponse {
 export interface SharedGame extends GamePrice {
   name: string | null;
   metacritic?: { score?: number } | null;
-  priceOverview?: (NonNullable<GamePrice['priceOverview']> & { discountPercent?: number }) | null;
   partyPlay?: {
     minPlayers: number | null;
     maxPlayers: number | null;
@@ -133,25 +132,24 @@ export function sharedGameRow(
   }
   const note = modeNote(game, targetSize);
   const modNote = note ? ' · ' + note : '';
-  const host = game.hostSteamId ? (userLabels.get(game.hostSteamId) ?? game.hostSteamId) : null;
-  const buyers = game.missingSteamIds?.map((id) => userLabels.get(id) ?? id) ?? [];
-  const discount = game.bestOffer?.price?.discountPercent ?? game.priceOverview?.discountPercent;
-  const sale = discount ? ` (${discount}% off)` : '';
+  const player = (id: string) => userLabels.get(id) ?? 'Unknown player';
+  const host = game.hostSteamId ? player(game.hostSteamId) : null;
+  const buyers = game.missingSteamIds?.map(player) ?? [];
   const price = game.mode?.unverified
     ? 'Shared ownership'
     : game.freeToClaim && !game.mode?.freeVersion
       ? 'Free to claim'
       : game.mode && !game.buyersNeeded
         ? 'No purchase needed'
-        : gamePrice(game);
+        : gamePrice(game, !!buyers.length || (subgroup && (game.buyersNeeded ?? 0) > 0));
   let copies = '';
   if (!game.freeToClaim && host) copies = ` · One copy is enough. Host: ${host}`;
-  else if (!game.freeToClaim && buyers.length) copies = `${sale} · Needs a copy: ${buyers.join(', ')}`;
+  else if (!game.freeToClaim && buyers.length) copies = ` · Needs a copy: ${buyers.join(', ')}`;
   else if (!game.freeToClaim && subgroup) {
-    const owners = game.ownerSteamIds?.map((id) => userLabels.get(id) ?? id) ?? [];
+    const owners = game.ownerSteamIds?.map(player) ?? [];
     const count = game.buyersNeeded ?? 0;
     const purchases = count > 0 ? ` · ${count} ${count === 1 ? 'copy' : 'copies'} needed` : '';
-    copies = `${count > 0 ? sale : ''} · Owners: ${owners.join(', ').slice(0, 250)}${purchases}`;
+    copies = ` · Owners: ${owners.join(', ').slice(0, 250)}${purchases}`;
   }
   return `\n${number}. **${(game.name ?? 'Unknown game').slice(0, 100)}**${metacritic} - ${price}${copies}${playerRange}${modNote}`;
 }

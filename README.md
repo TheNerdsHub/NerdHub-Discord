@@ -20,8 +20,8 @@ The bot replies through [Discord interaction webhooks](https://docs.discord.com/
 | --- | --- | --- | --- |
 | `/ping` | Replies with Pong. Five-second cooldown per user. | None | None |
 | `/check-health` | Privately reports API readiness, latency, build information and the configured public API address. | None | None |
-| `/getgame [appid] [name]` | Shows a game or lists matching titles. Supply at least one argument. The Steam App ID takes precedence. | None | None |
-| `/randomgame [genre] [platform]` | Picks a game. Filter by Action, Adventure, RPG or Strategy and by a configured platform or system. | None | None |
+| `/getgame [appid] [name]` | Finds games by title or search alias, including other editions. Supply at least one argument. The Steam App ID takes precedence. | None | None |
+| `/randomgame [genre] [platform]` | Picks a game. Filter by Action, Adventure, RPG or Strategy and by a platform group or a specific system. | None | None |
 | `/sharedgame users:…` | Finds games for a list of names or Steam IDs. | None | None |
 | `/sharedgame [channel] [mode]` | Finds games for a voice roster or shuffles two teams without moving anyone. | View Channel in the source | View Channel in the source |
 | `/sharedgame channel_a:… channel_b:… [channel_c]` | Previews a split and moves connected players after confirmation. | [Voice permissions](#voice-permissions) | [Voice permissions](#voice-permissions) |
@@ -138,7 +138,11 @@ Copy `.env.example` to `.env` for local development. Keep secrets out of source 
 | `NERDHUB_PUBLIC_URL` | Optional HTTP or HTTPS base URL members use, such as `https://hub.example.org` or `http://localhost:5173` in local Vite development. An empty value disables public links. Include any deployment path prefix. Omit `/api`, credentials, query parameters and fragments. |
 | `DISCORD_VERSION_PORT` | Optional port for the bot's version endpoint. |
 
-In `/randomgame` and `/getgame`, **Platforms** shows the selected edition’s availability groups from **Admin → Platforms & Stores**. **Storefronts** links to that edition’s product pages. Check **Owned By** for players and the game’s Party Play settings for crossplay. Older API responses fall back to configured system labels.
+In `/randomgame` and `/getgame`, **Platforms** shows the selected edition’s availability groups from **Admin → Platforms & Stores**. A matched Steam game can include platforms and stores discovered through IGDB. **Storefronts** links to that edition’s product pages. If a merged edition has a different name, **Edition** identifies it under the main title. Older API responses fall back to configured system labels.
+
+Choose a group such as **Nintendo** in `/randomgame` to include games with a Nintendo store link. Choose **Nintendo Switch 2** to require evidence for that system. When you set a genre too, both filters must match the same edition.
+
+**Owned By** covers the combined game across editions. Linked accounts appear by display name. Additional named owners count toward the total while their names stay out of the channel. Check the game’s Party Play settings for crossplay.
 
 With `NERDHUB_PUBLIC_URL` set, the title of a `/randomgame` or `/getgame` result opens the NerdHub game page. The same setting links `/bracket status` to the bracket and lets `/check-health` display the public `/api/Version/ready` URL. If omitted, game titles fall back to Steam when available, bracket links show a relative path, and health checks withhold the internal address.
 

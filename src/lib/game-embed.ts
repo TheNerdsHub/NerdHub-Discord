@@ -20,7 +20,8 @@ export interface LookupGame extends GamePrice {
   appid: number | null;
   matchedAppId?: number | null;
   matchedEditionId?: string | null;
-  name: string;
+  editions?: { id: string; name?: string | null }[] | null;
+  name: string | null;
   headerImage?: string | null;
   portraitImage?: string | null;
   headerCredit?: ImageCredit | null;
@@ -31,10 +32,11 @@ export interface LookupGame extends GamePrice {
   storefronts?: Storefront[] | null;
   usPrices?: { offers: { store: Storefront; expiry?: string | null }[] } | null;
   ownedBy?: { steamId?: string[] } | null;
+  ownerCount?: number;
   platforms?: Record<string, boolean> | null;
   genres?: { description: string }[] | null;
   categories?: { description: string }[] | null;
-  releaseDate?: { date?: string } | null;
+  releaseDate?: { date?: string | null; comingSoon?: boolean } | null;
   metacritic?: { score?: number } | null;
   developers?: string[] | null;
   publishers?: string[] | null;
@@ -42,6 +44,23 @@ export interface LookupGame extends GamePrice {
 
 function shorten(value: string, limit: number): string {
   return value.length > limit ? value.slice(0, limit - 3) + '...' : value;
+}
+
+function ownerText(game: LookupGame, labels?: Record<string, string>): string {
+  // Counts cover all editions and include named owners. Only display account
+  // labels supplied by the lookup API, never manual names or account IDs.
+  const names = [...new Set(game.ownedBy?.steamId)]
+    .map((id) => {
+      const label = labels?.[id]?.trim();
+      return label ? escapeMarkdown(label) : 'Unknown User';
+    })
+    .sort((a, b) => a.localeCompare(b));
+  if (game.ownerCount == null) return names.join(', ') || 'Unknown';
+  if (!game.ownerCount) return 'No recorded owners';
+  if (!names.length) return `${game.ownerCount} recorded ${game.ownerCount === 1 ? 'owner' : 'owners'}`;
+  const others = game.ownerCount - names.length;
+  if (others > 0) names.push(`${others} other ${others === 1 ? 'owner' : 'owners'}`);
+  return names.join(', ');
 }
 
 export function gameEmbed(
@@ -56,12 +75,10 @@ export function gameEmbed(
     .filter(([, supported]) => supported)
     .map(([key]) => key.charAt(0).toUpperCase() + key.slice(1));
   const genres = (game.genres ?? []).map((g) => g.description).join(', ');
-  const owners = (game.ownedBy?.steamId ?? [])
-    .map((id) => ownerLabels?.[id] ?? 'Unknown User')
-    .sort((a, b) => a.localeCompare(b))
-    .join(', ');
+  const edition = game.matchedEditionId && game.editions?.find((item) => item.id === game.matchedEditionId)?.name;
+  const title = game.name ?? edition ?? 'Unknown game';
   const embed = new EmbedBuilder()
-    .setTitle(shorten(`\u{1F3AE} ${game.name}`, 256))
+    .setTitle(shorten(`\u{1F3AE} ${title}`, 256))
     .setColor(0x0099ff)
     .setFooter({ text: 'Powered by NerdHub' })
     .setTimestamp()
@@ -74,6 +91,9 @@ export function gameEmbed(
     { name: '\u{1F5A5}\uFE0F Platforms', value: shorten(platforms.map((name) => escapeMarkdown(name)).join(', ') || 'Unknown', 256), inline: true },
     { name: '\u{1F3AF} Genres', value: shorten(genres || 'Unknown', 512), inline: true },
   );
+  if (edition && edition !== title) {
+    embed.addFields({ name: 'Edition', value: shorten(escapeMarkdown(edition), 256), inline: true });
+  }
   if (mode === 'lookup') {
     const categories = (game.categories ?? [])
       .slice(0, 5)
@@ -81,9 +101,13 @@ export function gameEmbed(
       .join(', ');
     const developers = (game.developers ?? []).join(', ');
     const publishers = (game.publishers ?? []).join(', ');
-    const date = game.releaseDate?.date;
+    const date = game.releaseDate?.date?.trim();
+    let release = date ? shorten(date, 100) : 'Unknown';
+    if (game.releaseDate?.comingSoon) {
+      release = date && !/^coming soon$/i.test(date) ? `${shorten(date, 85)} (coming soon)` : 'Coming soon';
+    }
     embed.addFields(
-      { name: '\u{1F4C5} Release Date', value: date ? shorten(date, 100) : 'Unknown', inline: true },
+      { name: '\u{1F4C5} Release Date', value: release, inline: true },
       {
         name: '\u2B50 Metacritic',
         value: game.metacritic?.score ? `${game.metacritic.score}/100` : 'N/A',
@@ -94,7 +118,7 @@ export function gameEmbed(
       { name: '\u{1F4C2} Categories', value: shorten(categories || 'None', 50), inline: true },
     );
   }
-  embed.addFields({ name: '\u{1F465} Owned By', value: shorten(owners || 'Unknown', 1024) });
+  embed.addFields({ name: '\u{1F465} Owned By', value: shorten(ownerText(game, ownerLabels), 1024) });
 
   const key = storeId ?? game.matchedEditionId ?? game.id;
   const steam = storeId ? `https://store.steampowered.com/app/${storeId}` : undefined;

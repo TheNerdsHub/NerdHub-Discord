@@ -8,26 +8,25 @@ interface Offer {
 export interface GamePrice {
   bestOffer?: Offer | null;
   steamOffer?: Offer | null;
-  priceOverview?: { finalFormatted?: string | null } | null;
+  priceOverview?: Offer['price'];
   priceObservation?: { status: string } | null;
   isFree?: boolean | null;
 }
 
-export function gamePrice(game: GamePrice): string {
+export function gamePrice(game: GamePrice, includeDiscount = false): string {
   const offer = game.bestOffer ?? game.steamOffer;
-  if (offer?.status === 'free') return 'Free';
-  const price = offer?.price;
-  if (offer?.status === 'priced' && price) {
-    const label =
-      price.finalFormatted?.trim() ??
-      (price.final != null && price.currency ? `${(price.final / 100).toFixed(2)} ${price.currency}` : null);
-    if (label) {
-      const end = offer.expiry && Date.parse(offer.expiry);
-      return `${label} · ${offer.store}${end ? ` · Ends <t:${Math.floor(end / 1000)}:R>` : ''}`;
-    }
-  }
-  const amount = offer ? price?.finalFormatted : game.priceOverview?.finalFormatted;
-  switch (offer?.status ?? game.priceObservation?.status) {
+  // A selected offer owns the amount, expiry and discount together. A Steam
+  // fallback from a different store or edition can describe another product.
+  const price = offer ? offer.price : game.priceOverview;
+  const formatted = price?.finalFormatted?.trim();
+  const amount = !formatted && price?.final != null && price.currency
+    ? `${(price.final / 100).toFixed(2)} ${price.currency}`
+    : formatted;
+  const status = offer?.status ?? game.priceObservation?.status;
+  const end = offer?.expiry ? Date.parse(offer.expiry) : null;
+  if (end != null && !Number.isFinite(end)) return 'Price unavailable';
+  if (status === 'expired' || (end != null && end <= Date.now())) return 'Offer expired';
+  switch (status) {
     case 'free':
       return 'Free';
     case 'unavailable':
@@ -36,9 +35,14 @@ export function gamePrice(game: GamePrice): string {
       return 'Price unavailable';
     case 'stale':
       return amount ? `${amount} (last known)` : 'Price unavailable';
-    case 'priced':
-      return amount?.length ? amount : 'Price unavailable';
+    case 'priced': {
+      if (!amount) return 'Price unavailable';
+      const store = offer ? ` · ${offer.store}` : '';
+      const expires = end ? ` · Ends <t:${Math.floor(end / 1000)}:R>` : '';
+      const sale = includeDiscount && price?.discountPercent ? ` (${price.discountPercent}% off)` : '';
+      return amount + store + expires + sale;
+    }
     default:
-      return game.isFree ? 'Free' : amount ? `${amount} (unverified)` : 'N/A';
+      return !status && game.isFree ? 'Free' : amount ? `${amount} (unverified)` : 'N/A';
   }
 }

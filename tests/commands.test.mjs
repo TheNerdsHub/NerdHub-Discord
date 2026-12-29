@@ -228,6 +228,48 @@ test('getgame truncates an owner list at the Discord embed field limit', async (
   assert.ok(owners.value.endsWith('...'));
 });
 
+test('both game embeds count additional owners without posting names, account IDs or private notes', async () => {
+  const game = { ...lookup, ownerCount: 2, ownedBy: null,
+    manualOwners: [{ name: 'Private One' }, { name: 'Private Two' }], notes: 'Private notes' };
+  mockApi(() => Response.json({ game, ownerLabels: { steam123: 'Alice' } }));
+  async function owners(command) {
+    const { embed } = await run(get(command), { name: game.name });
+    assert.doesNotMatch(JSON.stringify(embed), /Private|steam123/);
+    return embed.fields.find(field => field.name.includes('Owned By')).value;
+  }
+  for (const command of ['getgame', 'randomgame']) {
+    game.ownedBy = null;
+    game.ownerCount = 2;
+    assert.equal(await owners(command), '2 recorded owners');
+    game.ownerCount = 1;
+    assert.equal(await owners(command), '1 recorded owner');
+    game.ownerCount = 0;
+    assert.equal(await owners(command), 'No recorded owners');
+    game.ownerCount = 2;
+    game.ownedBy = { steamId: ['steam123', 'steam123'] };
+    assert.equal(await owners(command), 'Alice, 1 other owner');
+  }
+});
+
+test('a matched edition keeps its title alongside the merged game and the selected release status', async () => {
+  const game = { ...lookup, matchedEditionId: 'b',
+    editions: [{ id: 'a', name: lookup.name }, { id: 'b', name: 'Moonbase Deluxe' }],
+    releaseDate: { comingSoon: true, date: 'Dec 12, 2027' } };
+  mockApi(() => Response.json({ game }));
+  for (const command of ['getgame', 'randomgame']) {
+    const { embed } = await run(get(command), { name: 'deluxe' });
+    assert.ok(embed.title.endsWith('Moonbase'));
+    assert.equal(embed.fields.find(field => field.name === 'Edition').value, 'Moonbase Deluxe');
+    if (command === 'getgame')
+      assert.equal(embed.fields.find(field => field.name.includes('Release Date')).value, 'Dec 12, 2027 (coming soon)');
+  }
+  for (const date of ['Coming Soon', null]) {
+    game.releaseDate.date = date;
+    const { embed } = await run(get('getgame'), { name: 'deluxe' });
+    assert.equal(embed.fields.find(field => field.name.includes('Release Date')).value, 'Coming soon');
+  }
+});
+
 test('game filter autocomplete reflects configured names, aliases, roles and visibility immediately', async () => {
   const base = { aliases: [], rules: [], order: 1 };
   const entries = [
@@ -258,6 +300,16 @@ test('game filter autocomplete reflects configured names, aliases, roles and vis
   assert.deepEqual(await choices('sharedgame', 'store', 'egs'), ['Renamed']);
   entries.at(-1).aliases = [];
   assert.deepEqual(await choices('sharedgame', 'store', 'EGS'), []);
+  entries.push({ ...base, name: 'Cloud Store', store: true, availabilityGroup: 'Cloud' },
+    { ...base, name: 'Pocket One', platform: true, availabilityGroup: 'Pocket' },
+    { ...base, name: 'Pocket Two', platform: true, availabilityGroup: 'pocket' },
+    { ...base, name: 'Tablet', system: true, cardLabel: 'Portable' },
+    { ...base, name: 'Private', platform: true, availabilityGroup: 'Private Family', hidden: true });
+  assert.deepEqual(await choices('randomgame', 'platform', 'cloud'), ['Cloud']);
+  assert.deepEqual(await choices('randomgame', 'platform', 'pocket'), ['Pocket', 'Pocket One', 'Pocket Two']);
+  assert.deepEqual(await choices('randomgame', 'platform', 'portable'), ['Portable']);
+  assert.deepEqual(await choices('randomgame', 'platform', 'private'), []);
+  assert.deepEqual(await choices('sharedgame', 'store', 'cloud'), ['Cloud Store']);
   entries.length = 0;
   assert.deepEqual(await choices('randomgame', 'platform'), []);
   entries.push(...Array.from({ length: 30 }, (_, i) => ({ ...base, name: 'Store' + i, store: true })));
@@ -462,6 +514,34 @@ test('sharedgame uses the current voice channel, removes bots and spectators, an
   assert.match(embed.description, /Moonbase.*93\/100.*\$4\.99 \(50% off\).*Needs a copy: Bob/);
   assert.match(embed.footer.text, /Showing 1 of 5/);
   assert.match(embed.fields[0].value, /first 1 game\./);
+});
+
+test('sharedgame always takes the amount, status and discount from the same offer', async () => {
+  const { sharedGameRow } = await import('../dist/lib/party.js');
+  const game = { name: 'Moonbase', buyersNeeded: 1, missingSteamIds: ['2'],
+    priceOverview: { finalFormatted: '$8', discountPercent: 90 },
+    bestOffer: { store: 'GOG', status: 'priced', price: { finalFormatted: ' ', final: 345, currency: 'USD' } } };
+  const row = () => sharedGameRow(game, 1, 2, false, new Map([['2', 'Bob']]));
+  assert.match(row(), /3\.45 USD · GOG · Needs a copy: Bob/);
+  game.bestOffer.price.discountPercent = 30;
+  assert.match(row(), /3\.45 USD · GOG \(30% off\)/);
+  game.bestOffer.status = 'stale';
+  assert.match(row(), /3\.45 USD \(last known\) · Needs a copy: Bob/);
+  game.bestOffer.status = 'priced';
+  game.bestOffer.expiry = '2020-01-01T00:00:00Z';
+  assert.match(row(), /Offer expired · Needs a copy: Bob/);
+  game.bestOffer.expiry = 'invalid';
+  assert.match(row(), /Price unavailable · Needs a copy: Bob/);
+});
+
+test('sharedgame never fills missing host, owner or buyer labels with account IDs', async () => {
+  const { sharedGameRow } = await import('../dist/lib/party.js');
+  const unknown = '76561198000000000';
+  for (const identity of [{ hostSteamId: unknown }, { ownerSteamIds: [unknown] }, { missingSteamIds: [unknown] }]) {
+    const row = sharedGameRow({ name: 'Moonbase', ...identity }, 1, 2, true, new Map());
+    assert.match(row, /Unknown player/);
+    assert.ok(!row.includes(unknown));
+  }
 });
 
 test('sharedgame handles manual input, no voice or users, ambiguous accounts, no common games, and server errors', async () => {
