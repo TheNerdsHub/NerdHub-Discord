@@ -28,6 +28,7 @@ The bot replies through [Discord interaction webhooks](https://docs.discord.com/
 | `/shortlist [visibility]` | Previews up to five picks from the web planner. Use `visibility:channel` to post. | None | None |
 | `/bracket status [bracket]` | Shows the selected event, otherwise the newest unfinished event or the most recent completed one. | None | None |
 | `/bracket winner bracket:… match:… winner:…` | Records a winner for a ready matchup. | **Manage Server** | None |
+| `/how-to-quote` | Privately shows examples for quoting a single speaker or a conversation. | None | None |
 | `/find-quote search:…` | Privately searches the current server’s quotes by text, speaker or submitter. | None | None |
 | `/random-quote` | Shows a random saved quote from this server. | None | None |
 | `/quote-of-the-day` | Shows this server’s daily quote. | None | Optional **Attach Files** for a scenic poster. |
@@ -161,7 +162,7 @@ npm start
 
 Gateway startup and registration use the same command discovery. An empty command tree, a malformed command or a duplicate name stops loading before registration.
 
-Re-register in the same scope after command definitions change, including the new `/shortlist`, `/find-quote` and `/sharedgame` options. This also removes retired commands such as `/link-steam`. To build the Docker image, run `docker build -f Dockerfile.discordbot -t nerdhub-discord .`.
+Re-register in the same scope after command definitions change. This adds `/how-to-quote`, updates the options for `/shortlist`, `/find-quote` and `/sharedgame`, and removes retired commands such as `/link-steam`. To build the Docker image, run `docker build -f Dockerfile.discordbot -t nerdhub-discord .`.
 
 For the Platforms & Stores upgrade, deploy the matching API and bot, then register once in the existing scope. Verify that `/randomgame platform` and `/sharedgame store` suggest configured names when you type a name or alias. Both commands read suggestions from `GET /api/platforms`. Future changes in **Admin → Platforms & Stores** take effect without registering commands again.
 

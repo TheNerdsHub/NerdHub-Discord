@@ -5,6 +5,7 @@ import { fail, mockApi, mockInteraction, run } from './support.mjs';
 
 const { createClient } = await import('../dist/client.js');
 const { loadCommands } = await import('../dist/handlers/commandLoader.js');
+const { parseQuote } = await import('../dist/lib/quote-text.js');
 const client = createClient();
 await loadCommands(client);
 
@@ -18,8 +19,8 @@ afterEach(() => mock.restoreAll());
 
 test('command registry serializes every definition and preserves permission and range rules', async () => {
   assert.deepEqual([...client.commands.keys()].sort(), [
-    'bracket', 'check-health', 'find-quote', 'getgame', 'ping', 'quote-of-the-day', 'quote-status', 'random-quote',
-    'randomgame', 'set-quote-channel', 'sharedgame', 'shortlist',
+    'bracket', 'check-health', 'find-quote', 'getgame', 'how-to-quote', 'ping', 'quote-of-the-day', 'quote-status',
+    'random-quote', 'randomgame', 'set-quote-channel', 'sharedgame', 'shortlist',
   ]);
   for (const [name, command] of client.commands) {
     const data = command.data.toJSON();
@@ -694,6 +695,27 @@ test('sharedgame team mode validates the override against the filtered roster', 
   const options = { mode: 'teams', channel: voice, blacklist: 'spectator' };
   assert.match((await run(get('sharedgame'), { ...options, team1_size: 2 })).reply, /must be between 1 and 1/);
   assert.match((await run(get('sharedgame'), { ...options, blacklist: 'spectator,bob' })).reply, /At least two players/);
+});
+
+test('how-to-quote privately shows examples that the quote parser accepts without calling the API', async () => {
+  const fetch = mockApi(() => assert.fail('Static quote help should not fetch any quotes'));
+  const { calls, reply, embed } = await run(get('how-to-quote'), {}, { guild: { id: '100' } });
+  assert.deepEqual(calls.map(call => call.type), ['reply']);
+  assert.equal(reply.flags, MessageFlags.Ephemeral);
+  assert.equal(reply.embeds.length, 1);
+  assert.equal(embed.title, 'How to Quote');
+  assert.equal(embed.description, `In a channel in the Quotes category:
+
+**Single-person quote format:**
+> "This is a single-person quote" - Quotee
+
+**Multi-person quote format (2+):**
+> Quotee 1: "This is a multi-person quote"
+> Quotee 2: "Notice how it spans multiple lines"`);
+  const examples = embed.description.split('\n').filter(line => line.startsWith('> ')).map(line => line.slice(2));
+  assert.deepEqual(parseQuote(examples[0]).quotedPersons, ['Quotee']);
+  assert.deepEqual(parseQuote(examples.slice(1).join('\n')).quotedPersons, ['Quotee 1', 'Quotee 2']);
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 for (const [name, suffix] of [['random-quote', 'random'], ['quote-of-the-day', 'daily']]) {
